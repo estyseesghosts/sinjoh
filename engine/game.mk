@@ -340,9 +340,10 @@ BUILD_DIRTY := $(shell test -n "$$(git -C $(ROOT) status --porcelain 2>/dev/null
 
 $(BUILD_ID_H): FORCE
 	@mkdir -p $(dir $@)
-	@printf '/* Generated: the commit this program was built from. */\n#define HGSS_BUILD_ID "sinjoh-%s%s%s"\n#define HGSS_BUILD_SHA "%s"\n#define HGSS_BUILD_DIRTY %s\n' \
-	    '$(BUILD_SHA)' '$(if $(filter 1,$(BUILD_DIRTY)),-dirty,)' '$(if $(filter 1,$(PROFILE)),-dbg,)' '$(BUILD_SHA)' '$(BUILD_DIRTY)' > $@.new
-	@if cmp -s $@.new $@; then rm -f $@.new; else mv $@.new $@; fi
+	@tmp="$@.new.$$$$"; \
+	printf '/* Generated: the commit this program was built from. */\n#define HGSS_BUILD_ID "sinjoh-%s%s%s"\n#define HGSS_BUILD_SHA "%s"\n#define HGSS_BUILD_DIRTY %s\n' \
+	    '$(BUILD_SHA)' '$(if $(filter 1,$(BUILD_DIRTY)),-dirty,)' '$(if $(filter 1,$(PROFILE)),-dbg,)' '$(BUILD_SHA)' '$(BUILD_DIRTY)' > "$$tmp"; \
+	if cmp -s "$$tmp" $@; then rm -f "$$tmp"; else mv "$$tmp" $@; fi
 
 .PHONY: FORCE
 FORCE:

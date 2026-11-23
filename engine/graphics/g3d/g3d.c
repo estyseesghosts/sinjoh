@@ -156,7 +156,8 @@ static unsigned fog_density(uint32_t depth, uint32_t offset, unsigned shift,
  * off; each batch turns it on when its polygon asks for it. */
 static void fog_begin(const kj_g3_frame *f)
 {
-    s_fog_on = (f->disp3dcnt & (1u << 7)) != 0 && (f->disp3dcnt & (1u << 6)) == 0;
+    s_fog_on = (f->disp3dcnt & (1u << 7)) != 0 && (f->disp3dcnt & (1u << 6)) == 0 &&
+               !(kj_script_debug() & KJ_DEBUG_NO_FOG);
     if (!s_fog_on) {
         if (s_fog_mode != 0) {
             C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);

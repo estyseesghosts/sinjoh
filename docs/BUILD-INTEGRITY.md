@@ -48,7 +48,10 @@ Win32 byte-range locks); every build entry point runs from the same shell.
 
 `$(OUT)/.compile-flags` holds the compile flags of the tree and is rewritten
 only when they change; every object depends on it, so toggling
-`WIDEART_DEBUG` in one tree rebuilds instead of mixing objects. Before the
+`WIDEART_DEBUG` in one tree rebuilds instead of mixing objects. The generated
+`gen/build_id.h` is a `FORCE` target, so its recipe runs every build; it writes
+a temp name that includes the shell PID before the compare-and-rename, because
+the tree's recursive makes can run that recipe at the same time. Before the
 link, `build_guard.py verify` reads every `.d` file of the game and both
 library trees and refuses to link if an object is older than any header it
 was compiled against, or names a header that no longer exists.

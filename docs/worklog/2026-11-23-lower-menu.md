@@ -27,13 +27,24 @@ LOTUS MCP and tapped each of the eight buttons in turn.
 B returns to the field with the lower menu and the cursor on the last button,
 which is the intended behaviour (the start menu hands control back).
 
+## Cursor movement and wrap
+
+With the menu open (X, or a tap on a button; the first X during the location
+banner correctly does nothing), the selected button is the brown one with the
+orange left accent. From BAG, DOWN selected TRAINER; four more DOWNs reached
+OPTIONS; one more DOWN wrapped to MAP; UP from MAP wrapped to OPTIONS. B
+closed the menu and the field returned with no selection. This covers
+`StartMenu_PortSelect`'s `PAD_KEY_UP`/`PAD_KEY_DOWN` walk and its modulo
+wrap through the usable buttons.
+
+Build `sinjoh-1774be6ee504-dirty-dbg`, same card and save.
+
 ## Still open
 
-- The DPAD cursor movement and wrap were not exercised in this pass; the
-  taps cover the button hit boxes, not `kj_lowermenu_set_selection`'s game
-  side cursor.
-- The registered-item squares (the two tiles under the buttons) were not
-  tapped.
+- The registered-item squares (the two tiles under the buttons) are drawn but
+  `sample_touch` only hit-tests `BTN_X..BTN_X + BTN_W`; a tap on a square
+  does nothing. Tapping them is therefore untested because there is no
+  behaviour yet.
 - The field's 3D picture is still framed into the sub-rectangle described in
   `docs/STATUS.md`; the saved frame shows a full `0,0,255,191` viewport, so
   the framing is the scene's own camera/projection rather than the port's

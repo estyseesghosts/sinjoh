@@ -19,8 +19,11 @@ save (title -> Continue -> journal -> START -> field). Each of the eight
 buttons was tapped: MAP (Town Map), POKEMON (party), BAG, TRAINER (trainer
 card), POKEDEX, POKETCH (back to the field), SAVE (prompt) and OPTIONS. All
 opened their app and B returned to the field with the menu. Details are in
-[the worklog](worklog/2026-11-23-lower-menu.md). Not covered: the DPAD cursor
-and wrap, and the two registered-item squares. **O3DS_UNTESTED.**
+[the worklog](worklog/2026-11-23-lower-menu.md). A second run on
+`sinjoh-1774be6ee504-dirty-dbg` exercised the DPAD cursor: DOWN from BAG
+reached OPTIONS, DOWN wrapped to MAP, UP wrapped back to OPTIONS, and B
+closed the menu. The registered-item squares are drawn but have no touch
+behaviour yet. **O3DS_UNTESTED.**
 
 The saved field frame (`f04500.kjd`) was read back for the framing question:
 the scene's viewport is the full `0,0,255,191` (`0xBFFF0000`), so the
@@ -31,10 +34,21 @@ narrower viewport in the port or in the dump. The same frame reports
 `0..124`. Fog is now implemented in `g3d.c` (see [the fog worklog](worklog/2026-11-23-fog.md)): the
 PICA LUT is built from those registers and the DS polygon attribute's bit 15
 switches it per batch. The first build left the unit on for the lower-menu
-draws, which turned the menu white; the 3D pass now turns it off again. In this
-field frame the offset is ~92% of the depth range, so the visible change is
-small; a scene with a nearer offset is still needed to judge fog's picture.
-**O3DS_UNTESTED.**
+draws, which turned the menu white; the 3D pass now turns it off again.
+`KJ_DEBUG_NO_FOG` (script `debug: 128`) allows an A/B run without a rebuild,
+but the two frozen frames tried so far (title and the outdoor save point) are
+identical with fog off because neither scene has visible fogged geometry; the
+picture check still needs a frame like the cave one above. **O3DS_UNTESTED.**
+
+## 2026-11-23 native tests
+
+All six scripts in `tests/native` pass under devkitPro MSYS. Three harnesses
+had drifted: `test_blend_order`'s extracted `draw_layer` stub lacked `objwin`
+and the fourth region, `test_build_dependencies`'s synthetic makefile lacked
+the `FORCE` sentinel its extracted block uses, and `test_save_import` passed
+Windows backslashes to MSYS GCC. Details and results are in
+[the worklog](worklog/2026-11-23-native-tests.md). These are host tests of
+extracted production code, not an O3DS run. **O3DS_UNTESTED.**
 
 ## 2026-11-16 second pass
 
@@ -528,10 +542,10 @@ Same harness and session (Snowpoint City, standing), windows at pictures
   picture in a sub-rectangle of the 400x240 target, and the offline oracles
   agree with the port about that framing, so the next step is a DS emulator's
   picture of the same save rather than a renderer change.
-- The lower-screen start menu is built and drawn; its tap routing and every app
-  it can open were exercised on 2026-11-23 (all eight buttons), while the
-  cursor's wrap is still untested, and the panel apps (map, bag, party,
-  trainer case) are absent.
+- The lower-screen start menu is built and drawn; its tap routing, every app it
+  can open and the cursor's wrap were exercised on 2026-11-23, while the
+  registered-item squares have no touch behaviour and the panel apps (map,
+  bag, party, trainer case) are absent.
 - The screens pokeplatinum-3ds lays out in parts are not implemented.
 
 ## Builds and packaging
@@ -569,7 +583,8 @@ create, run, capture and stop sessions. Both build profiles can run at once.
    schedule has to dismiss that dialogue before moving.
 2. The start menu as the lower menu (reference patch 0032): all eight buttons
    were tapped on 2026-11-23 and each opened its app; B returned to the field.
-   The cursor's wrap and the two registered-item squares remain untested.
+   The cursor's DOWN/UP wrap was exercised on the same day. The registered-item
+   squares have no touch behaviour yet.
 3. The panel's apps (reference 0033/0035/0036): the Town Map in the panel,
    the bag and party tall layouts, panel fades and tabs, panel 3D, keep-shown
    while an app runs, and the registered items' real icons. This is the

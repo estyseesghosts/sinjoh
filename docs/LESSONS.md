@@ -455,3 +455,21 @@ An extracted fragment that references a sentinel must carry its definition.
 targets the range uses and declare them in the synthetic makefile. A green build
 of the real tree does not prove the extracted fragment is self-contained.
 
+## A forced generated header needs a unique temp name
+
+**Symptom.** A profile rebuild with `-j8` failed at
+`mv: cannot stat '.../build/3ds-prof/gen/build_id.h.new': No such file or
+directory`, then `make: *** [engine/game.mk:344: .../build_id.h] Error 1`.
+
+**Cause.** `build_id.h` is a `FORCE` target, so its recipe runs on every build.
+The recipe wrote a fixed `$@.new`, compared it, and removed or renamed it. The
+tree's recursive makes run concurrently, so one recipe's `rm` could delete the
+file another was about to `mv`.
+
+**Fix.** The recipe now writes `$@.new.$$$$` (the shell's PID) and only touches
+that file, so concurrent recipes cannot see each other's temp.
+
+**Transferable.** A `FORCE` recipe that writes a fixed temporary name is not
+parallel-safe in a tree that recursive make enters more than once. Use a
+per-invocation name; the final rename is atomic on the same directory.
+

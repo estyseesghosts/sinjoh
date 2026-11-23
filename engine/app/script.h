@@ -37,6 +37,7 @@ bool kj_script_dump(uint32_t frame);
 #define KJ_DEBUG_NO_TEXTURE 0x10u
 #define KJ_DEBUG_NO_JOIN 0x20u     /* no union-palette batch joins */
 #define KJ_DEBUG_NO_JOIN_LIT 0x40u /* no joins for lit batches */
+#define KJ_DEBUG_NO_FOG 0x80u      /* fog (DISP3DCNT bit 7) off, for A/B */
 uint32_t kj_script_debug(void);
 /* V-blank at which to close (0: never). */
 uint32_t kj_script_end(void);
