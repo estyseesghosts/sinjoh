@@ -23,7 +23,7 @@ class SaveImportTests(unittest.TestCase):
         library = Path(cls.temp.name) / ("import.dll" if os.name == "nt" else "import.so")
         subprocess.run(["gcc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-shared",
                         "-DPORT_SAVE_IMPORT_TEST",
-                        "-fPIC", str(SOURCE), "-o", str(library)], check=True)
+                        "-fPIC", SOURCE.as_posix(), "-o", library.as_posix()], check=True)
         cls.lib = ctypes.CDLL(str(library))
         cls.lib.port_save_decode.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p,
                                              ctypes.POINTER(ctypes.c_char_p)]

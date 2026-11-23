@@ -48,6 +48,7 @@ typedef struct {
     uint16_t bldcnt;
     uint8_t region_enable[4];
     bool windows;
+    bool objwin;
     int mode;
     float eva, evb;
 } fx;
@@ -55,8 +56,8 @@ typedef struct { unsigned count, group; } drawable;
 typedef struct { int unused; } ctx;
 typedef struct { unsigned stencil; float colour; unsigned writes; } pixel;
 
-/* Three disjoint draws: source BG/OBJ, edge continuation and WideArt band. */
-static pixel pixels[3][6];
+/* The three drawables cover four window regions with two pixels each. */
+static pixel pixels[3][8];
 static unsigned test_func, test_ref, test_mask, write_mask, pass_op;
 static bool blending;
 static float eva, evb;
@@ -82,7 +83,7 @@ static void stencil_write_all(uint8_t ref, uint8_t mask)
 static void draw_quads(const drawable *d)
 {
     if (!d->count) return;
-    for (unsigned i = 0; i < 6; ++i) {
+    for (unsigned i = 0; i < 8; ++i) {
         pixel *p = &pixels[d->group][i];
         if (test_func == GPU_EQUAL &&
             (p->stencil & test_mask) != (test_ref & test_mask)) continue;
@@ -114,7 +115,8 @@ static void check(bool t1, bool t2, bool force, bool effects, bool windows,
     f.mode = 1; f.eva = 0.25f; f.evb = 0.5f;
     f.bldcnt = (uint16_t)((t1 ? 1u << layer : 0) | (t2 ? 1u << (8 + layer) : 0));
     f.windows = windows;
-    for (int r = 0; r < 3; ++r) {
+    f.objwin = windows;
+    for (int r = 0; r < 4; ++r) {
         f.region_enable[r] = (uint8_t)((1u << layer) | (effects ? 0x20u : 0));
         for (int g = 0; g < 3; ++g) {
             for (int under = 0; under < 2; ++under) {
@@ -125,7 +127,7 @@ static void check(bool t1, bool t2, bool force, bool effects, bool windows,
         }
     }
     draw_layer(&c, &f, layer, &d, force, &band, &edge);
-    for (int r = 0; r < 3; ++r) {
+    for (int r = 0; r < 4; ++r) {
         for (int g = 0; g < 3; ++g) {
             for (int under = 0; under < 2; ++under) {
                 const pixel *p = &pixels[g][2 * r + under];

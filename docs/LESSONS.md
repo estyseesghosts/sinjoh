@@ -423,3 +423,35 @@ than treating the first "no rule to make target" as a missing source; the object
 files themselves are still usable, and the guard is doing its job when it names
 a dead owner.
 
+## A test that copies production code must copy its data too
+
+**Symptom.** `tests/native/test_blend_order.py` extracts `draw_layer` from
+`g2d.c` and compiles it against a stub `fx`. It failed with `'fx' has no member
+named 'objwin'` after the OBJ-window change added that field and a fourth
+stencil region.
+
+**Cause.** The harness pins the function body but not the struct the body reads.
+Production moved; the stub did not, and the compiler only noticed when the
+extracted body was compiled.
+
+**Fix.** Added `objwin`, four regions of two pixels each in every drawable, and
+set `objwin` for the window case. Both wrong pass orders are still rejected.
+
+**Transferable.** A body-extracting test is a second consumer of the struct
+layout and must be updated with it. Keep the stub in the same change as the
+struct, or the test rots silently until the next run.
+
+## Extracted makefile fragments need make's sentinel targets
+
+**Symptom.** `test_build_dependencies.py` builds a synthetic makefile from the
+`DEP_OBJECTS` block of `engine/game.mk` and failed with
+`No rule to make target 'FORCE', needed by 'out/.compile-flags'`.
+
+**Cause.** The real makefile defines `.PHONY: FORCE` / `FORCE:` earlier, before
+the extracted range; the dependency block gained a `$(FLAGS_SIG): FORCE` rule.
+An extracted fragment that references a sentinel must carry its definition.
+
+**Transferable.** When a test copies a makefile range, list the phony/sentinel
+targets the range uses and declare them in the synthetic makefile. A green build
+of the real tree does not prove the extracted fragment is self-contained.
+

@@ -111,8 +111,9 @@ WIFI_STUBS_C := out/gen/wifi_stubs.c
 OVERLAY_TABLE_C := out/gen/overlay_table.c
 {list_var + ' := ' + obj if list_var else ''}
 all: {obj}
-.PHONY: libs libnitro
+.PHONY: libs libnitro FORCE
 libs libnitro:
+FORCE:
 """
                 (work / "Makefile").write_text(variables + rule(text, target) + "\n" + dependencies(text) + "\n")
 
