@@ -529,7 +529,8 @@ Same harness and session (Snowpoint City, standing), windows at pictures
   agree with the port about that framing, so the next step is a DS emulator's
   picture of the same save rather than a renderer change.
 - The lower-screen start menu is built and drawn; its tap routing and every app
-  it can open still need a run through, and the panel apps (map, bag, party,
+  it can open were exercised on 2026-11-23 (all eight buttons), while the
+  cursor's wrap is still untested, and the panel apps (map, bag, party,
   trainer case) are absent.
 - The screens pokeplatinum-3ds lays out in parts are not implemented.
 
@@ -566,8 +567,9 @@ create, run, capture and stop sessions. Both build profiles can run at once.
    is already widened in `engine/runtime/kj_g3.c`. The blocker so far is the
    input script: the bedroom's rival encounter interrupts the walk, so the
    schedule has to dismiss that dialogue before moving.
-2. The start menu as the lower menu (reference patch 0032): built; exercise a
-   tap on each usable button, the cursor's wrap, and every app's return.
+2. The start menu as the lower menu (reference patch 0032): all eight buttons
+   were tapped on 2026-11-23 and each opened its app; B returned to the field.
+   The cursor's wrap and the two registered-item squares remain untested.
 3. The panel's apps (reference 0033/0035/0036): the Town Map in the panel,
    the bag and party tall layouts, panel fades and tabs, panel 3D, keep-shown
    while an app runs, and the registered items' real icons. This is the
