@@ -46,6 +46,19 @@ the squares and A using the selected square's item, and a tap on a square
 with the menu open closing it and using the item. See
 [the worklog](worklog/2026-11-23-squares.md). **O3DS_UNTESTED.**
 
+## 2026-11-23 the Town Map's blocks and flags read once
+
+The Town Map reads its block table and description-flag table in one read
+each instead of one read an entry (`patches/pokeplatinum/0016`, reference
+0033's data-path part), which is what the remaster's map beside the buttons
+will need as the player walks. LOTUS MCP on the real save opened the map
+twice: the map with its "Route 211" name bar, the guide page, and the second
+open/close exercised the new flag allocation and `Heap_Free(allFlags)`.
+Details are in [the worklog](worklog/2026-11-23-town-map-reads.md). The panel
+that would show the map beside the buttons is still absent: it needs the
+panel's tall layout and the reference's `port_lowermap.c` renderer.
+**O3DS_UNTESTED.**
+
 The saved field frame (`f04500.kjd`) was read back for the framing question:
 the scene's viewport is the full `0,0,255,191` (`0xBFFF0000`), so the
 sub-rectangle in the capture is the scene's own camera/projection, not a

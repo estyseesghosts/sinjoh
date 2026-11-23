@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sinjoh <noreply@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 18:40:00 -0800
+Subject: [PATCH] Read the Town Map's blocks and flags once (SDK_PORT_3DS)
+
+The Town Map's blocks and description flags are read in one read each,
+not one read an entry: each read of the cartridge costs the port the
+DS's time for it, and the 3DS remaster's lower menu works the map out
+as the player walks (reference 0033's data-path part). The app's own
+two reads are the same either way; the layout, sprites and text are
+not part of this change.
+---
+ src/applications/town_map/context.c               | 21
+ src/applications/town_map/map_blocks.c            | 11
+ 2 files changed
+
+diff --git a/src/applications/town_map/context.c b/src/applications/town_map/context.c
+--- a/src/applications/town_map/context.c
++++ b/src/applications/town_map/context.c
+@@ -167,6 +167,22 @@
+     int readLength = FS_ReadFile(&flagsFile, &numFlags, sizeof(int));
+     GF_ASSERT(readLength >= 0);
+ 
++#ifdef SDK_PORT_3DS
++    // The flags in one read, not one each: each read of the cartridge costs
++    // the port the DS's time for it (the 3DS remaster's lower menu works
++    // them out as the player walks: start_menu.c).
++    TownMapDescriptionFlags *allFlags = Heap_AllocAtEnd(HEAP_ID_FIELD2, sizeof(TownMapDescriptionFlags) * (numFlags > 0 ? numFlags : 1));
++    TownMapDescriptionFlags *descFlags;
++
++    MI_CpuClear8(allFlags, sizeof(TownMapDescriptionFlags) * (numFlags > 0 ? numFlags : 1));
++    readLength = FS_ReadFile(&flagsFile, allFlags, sizeof(TownMapDescriptionFlags) * numFlags);
++
++    ctx->numDescChecks = numFlags;
++
++    for (int i = 0; i < numFlags; i++) {
++        TownMapLocationDescCheckResults *checksResult = &(ctx->descCheckResults[i]);
++        descFlags = &allFlags[i];
++#else
+     TownMapDescriptionFlags *descFlags = Heap_AllocAtEnd(HEAP_ID_FIELD2, sizeof(TownMapDescriptionFlags));
+     MI_CpuClear8(descFlags, sizeof(TownMapDescriptionFlags));
+ 
+@@ -175,6 +191,7 @@
+     for (int i = 0; i < numFlags; i++) {
+         TownMapLocationDescCheckResults *checksResult = &(ctx->descCheckResults[i]);
+         readLength = FS_ReadFile(&flagsFile, descFlags, sizeof(TownMapDescriptionFlags));
++#endif
+ 
+         switch (descFlags->areaDescriptionFlagType) {
+         case TOWN_MAP_DESC_FLAG_FIRST_ARRIVAL:
+@@ -200,5 +217,9 @@
+     }
+ 
+     FS_CloseFile(&flagsFile);
++#ifdef SDK_PORT_3DS
++    Heap_Free(allFlags);
++#else
+     Heap_Free(descFlags);
++#endif
+ }
+diff --git a/src/applications/town_map/map_blocks.c b/src/applications/town_map/map_blocks.c
+--- a/src/applications/town_map/map_blocks.c
++++ b/src/applications/town_map/map_blocks.c
+@@ -26,11 +26,22 @@
+ 
+     blockList->count = blockCount;
+ 
++#ifdef SDK_PORT_3DS
++    // The blocks in one read, not one each: each read of the cartridge costs
++    // the port the DS's time for it (the 3DS remaster's lower menu reads
++    // them as the player walks: start_menu.c).
++    readLength = FS_ReadFile(&tmapBlockFile, blockList->entries, sizeof(TownMapBlock) * blockCount);
++
++    for (int i = 0; i < blockList->count; i++) {
++        blockList->entries[i].index = i;
++    }
++#else
+     for (int i = 0; i < blockList->count; i++) {
+         TownMapBlock *block = &(blockList->entries[i]);
+         readLength = FS_ReadFile(&tmapBlockFile, block, sizeof(TownMapBlock));
+         block->index = i;
+     }
++#endif
+ 
+     (void)FS_CloseFile(&tmapBlockFile);
+ 
+-- 
+2.43.0
+

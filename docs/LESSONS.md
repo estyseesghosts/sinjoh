@@ -493,3 +493,27 @@ The guard is correct to refuse the first link.
 **Transferable.** Do not edit a source tree in the middle of its build and
 expect the result to be coherent; the "stale object" guard is the build
 telling you the artefact would be a mixture, not a missing-rule bug.
+
+## A ported read loop that allocates a new buffer must free the new one
+
+**Symptom.** After porting the Town Map's one-read flag loop (reference 0033),
+GCC warned `'descFlags' may be used uninitialized` at the function's
+`Heap_Free(descFlags)`. The ported top half declared `allFlags` and left the
+old `descFlags` uninitialised; the trailing free still named `descFlags`, so
+the app would have freed a garbage pointer the first time the Town Map
+opened.
+
+**Cause.** The reference change has three hunks in that function: the
+allocation and read, the loop head, and the free. The first port applied the
+first two; the third stayed as the upstream per-entry free. The compiler's
+control-flow warning was the only signal, because the bad path is the port's
+`SDK_PORT_3DS` build.
+
+**Fix.** The free is now `Heap_Free(allFlags)` under `SDK_PORT_3DS`, with the
+upstream `Heap_Free(descFlags)` in the `#else`, as the reference has it.
+
+**Transferable.** A ported allocation/loop hunk usually has a matching
+release hunk later in the function; read the whole function before applying
+the middle of it. Treat `may be used uninitialized` on a pointer as a real
+ownership bug, not noise, in code with `#ifdef` paths the compiler otherwise
+cannot exercise.
