@@ -107,6 +107,106 @@ bool kj_g3d_wbuffer(void)
     return s_frame != NULL && (s_frame->swap_params & 2u) != 0;
 }
 
+/* ---- fog (DISP3DCNT bit 7) ------------------------------------------------
+ * The DS fogs a polygon by sampling a 32-entry density table (0..127) at
+ * its 24-bit depth, after FOG_OFFSET and the DISP3DCNT shift. The PICA's
+ * fog unit is the same idea with 128 absolute entries plus 128 deltas:
+ * entry i is the fraction of the colour that survives at depth i/128. The
+ * scene's depth is already the DS's own 0..1 (make_fixup maps DS z straight
+ * to the PICA's), so the table needs no range normalisation.
+ * The DS's POLYGON_ATTR bit 15 turns fog on per polygon; it is cached like
+ * the other per-batch state. Bit 6 (alpha-only fog) has no PICA equivalent
+ * and is left out, as pokeplatinum-3ds does. */
+static bool s_fog_on;
+static uint32_t s_fog_color;
+static C3D_FogLut s_fog_lut;
+static int s_fog_mode; /* -1 unknown, 0 off, 1 on */
+
+static uint32_t fog_widen5(uint32_t v)
+{
+    return (v << 3) | (v >> 2);
+}
+
+/* The DS's density (0..128) at a 24-bit depth: melonDS's interpolation of
+ * FOG_TABLE, as pokeplatinum-3ds computes it. */
+static unsigned fog_density(uint32_t depth, uint32_t offset, unsigned shift,
+                            const uint8_t table[34])
+{
+    uint32_t id, frac, z;
+    unsigned density;
+    if (depth < offset) {
+        id = 0;
+        frac = 0;
+    } else {
+        z = ((depth - offset) >> 2) << shift;
+        id = z >> 17;
+        if (id >= 32) {
+            id = 32;
+            frac = 0;
+        } else {
+            frac = z & 0x1FFFFu;
+        }
+    }
+    density = (unsigned)(((uint32_t)table[id] * (0x20000u - frac) +
+                          (uint32_t)table[id + 1] * frac) >> 17);
+    return density >= 127u ? 128u : density;
+}
+
+/* Work out this frame's table and colour and hand them to the PICA with fog
+ * off; each batch turns it on when its polygon asks for it. */
+static void fog_begin(const kj_g3_frame *f)
+{
+    s_fog_on = (f->disp3dcnt & (1u << 7)) != 0 && (f->disp3dcnt & (1u << 6)) == 0;
+    if (!s_fog_on) {
+        if (s_fog_mode != 0) {
+            C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
+            s_fog_mode = 0;
+        }
+        return;
+    }
+
+    uint8_t table[34];
+    table[0] = f->fog_table[0] & 127u;
+    for (unsigned i = 0; i < 32; ++i) {
+        table[i + 1] = f->fog_table[i] & 127u;
+    }
+    table[33] = table[32];
+
+    const uint32_t offset = (uint32_t)(f->fog_offset & 0x7FFFu) * 0x200u;
+    const unsigned shift = (f->disp3dcnt >> 8) & 15u;
+    float data[256];
+    float prev = 0.0f;
+    for (unsigned i = 0; i <= 128; ++i) {
+        const uint32_t depth = (uint32_t)(((uint64_t)i * 0xFFFFFFu + 64u) / 128u);
+        const float keep = 1.0f - (float)fog_density(depth, offset, shift, table) / 128.0f;
+        data[i] = keep;
+        if (i != 0) {
+            data[127 + i] = keep - prev;
+        }
+        prev = keep;
+    }
+    FogLut_FromArray(&s_fog_lut, data);
+
+    const uint32_t c = f->fog_color & 0x7FFFu;
+    s_fog_color = fog_widen5(c & 31u) | (fog_widen5((c >> 5) & 31u) << 8) |
+                  (fog_widen5((c >> 10) & 31u) << 16);
+    /* Updating a LUT while its unit is off is the documented-safe order. */
+    C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
+    C3D_FogColor(s_fog_color);
+    C3D_FogLutBind(&s_fog_lut);
+    s_fog_mode = 0;
+
+#ifndef HGSS_PROFILE_OFF
+    static uint32_t logged;
+    const uint32_t key = (f->fog_color << 4) ^ f->fog_offset ^ ((uint32_t)(f->disp3dcnt & 0xF00u) << 16);
+    if (key != logged) {
+        logged = key;
+        kj_log("[fog] on: colour %06lx offset %u shift %u", (unsigned long)s_fog_color,
+               (unsigned)(f->fog_offset & 0x7FFFu), shift);
+    }
+#endif
+}
+
 /* F: DS clip -> PICA clip for viewport `vp` on `target`. */
 static void make_fixup(const kj_target *t, uint32_t vp, bool wbuffer, float f[4][4])
 {
@@ -379,6 +479,13 @@ static void apply_batch_state(const kj_g3_batch *b, bool translucent,
     if (tev != s_last_tev) {
         tev_for(b->poly_attr, tex != NULL);
         s_last_tev = tev;
+    }
+
+    /* fog: the DS polygon attribute's bit 15 selects it per batch. */
+    const int fog = (s_fog_on && ((b->poly_attr >> 15) & 1u)) ? 1 : 0;
+    if (fog != s_fog_mode) {
+        C3D_FogGasMode(fog ? GPU_FOG : GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
+        s_fog_mode = fog;
     }
 
     /* culling: bit 6 render back, bit 7 render front; 0 draws both */
@@ -693,11 +800,6 @@ void kj_g3d_draw(const kj_target *target, bool wide, uint8_t stencil_flags, uint
 #ifndef HGSS_PROFILE_OFF
     s_stats.box_culled_far += f->box_culled_far;
 #endif
-    if (f->disp3dcnt & (1u << 7)) {
-#ifndef HGSS_PROFILE_OFF
-        ++s_stats.unsupported; /* fog */
-#endif
-    }
     if (f->disp3dcnt & (1u << 5)) {
 #ifndef HGSS_PROFILE_OFF
         ++s_stats.unsupported; /* edge marking (baseline excluded) */
@@ -709,6 +811,7 @@ void kj_g3d_draw(const kj_target *target, bool wide, uint8_t stencil_flags, uint
     kj_gpu_invalidate();
     kj_gpu_use_program(KJ_PROGRAM_3D);
     s_draw_program = KJ_PROGRAM_3D;
+    fog_begin(f);
     s_last_lighting = NULL;
     s_last_tev = -1;
     s_last_tex = NULL;
@@ -758,6 +861,12 @@ void kj_g3d_draw(const kj_target *target, bool wide, uint8_t stencil_flags, uint
 
     C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
     C3D_CullFace(GPU_CULL_NONE);
+    if (s_fog_mode != 0) {
+        /* The fog unit is screen state, not part of the 3D program: leaving it
+         * on washes out the 2D draws that follow (the lower menu's panel). */
+        C3D_FogGasMode(GPU_NO_FOG, GPU_PLAIN_DENSITY, false);
+        s_fog_mode = 0;
+    }
     kj_gpu_invalidate();
     kj_perf_add(KJ_PERF_G3D, kj_perf_now() - t0);
 }

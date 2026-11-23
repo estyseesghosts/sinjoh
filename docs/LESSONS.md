@@ -399,3 +399,27 @@ the run was showing: `[gpu] 3D batches 0` with `[scene] same scene 600` and a
 capture of a menu is a harness failure, not a sample of a field that does no 3D
 work. Take the capture from the same window the numbers come from.
 
+## Moving the checkout leaves absolute paths in every .d file
+
+**Symptom.** After the repository moved from `workdir/sinjoh` to
+`workdir/nintendo-homebrew/sinjoh`, a profile rebuild stopped at
+`No rule to make target 'C:/Users/terezi/workdir/sinjoh/build/NitroSDK/libraries/card/src/card_common.c'`,
+a path that no longer exists.
+
+**Cause.** The dependency files (`.d`) record the absolute source paths
+GCC saw when each object was built. `make` includes them as prerequisites, so
+it tried to remake sources under the old root before it could consider the
+objects up to date. The build guard's lock and owner files can also outlive a
+build that was killed: the next build then refuses the tree with an owner PID
+that is already gone.
+
+**Fix.** Deleted the profile's `.d` files under `engine/compat/*/build/3ds-prof`
+and `build/game/3ds-prof`, and removed the stale `.build.lock`/`.build.owner`
+whose PID no longer existed. The next build regenerated the graph and linked.
+
+**Transferable.** A moved or copied source tree invalidates dependency data,
+not just object files. Delete the `.d` files (and stale build ownership) rather
+than treating the first "no rule to make target" as a missing source; the object
+files themselves are still usable, and the guard is doing its job when it names
+a dead owner.
+

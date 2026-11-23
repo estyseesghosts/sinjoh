@@ -11,6 +11,31 @@ Verified 2026-11-16, Old 3DS profile in Azahar 2126.2 and in windowed LOTUS
 v0.0.3 (CITnLO worker, Vulkan renderer). "Implemented", "built", "ran" and
 "verified" are separate facts; this file keeps them apart.
 
+## 2026-11-23 lower-screen menu exercised
+
+The field menu's tap routing and every app it opens are now exercised in
+LOTUS MCP on the debug build `sinjoh-a802adbcfc93-dirty-dbg`, from the real
+save (title -> Continue -> journal -> START -> field). Each of the eight
+buttons was tapped: MAP (Town Map), POKEMON (party), BAG, TRAINER (trainer
+card), POKEDEX, POKETCH (back to the field), SAVE (prompt) and OPTIONS. All
+opened their app and B returned to the field with the menu. Details are in
+[the worklog](worklog/2026-11-23-lower-menu.md). Not covered: the DPAD cursor
+and wrap, and the two registered-item squares. **O3DS_UNTESTED.**
+
+The saved field frame (`f04500.kjd`) was read back for the framing question:
+the scene's viewport is the full `0,0,255,191` (`0xBFFF0000`), so the
+sub-rectangle in the capture is the scene's own camera/projection, not a
+narrower viewport in the port or in the dump. The same frame reports
+`DISP3DCNT 0x36B9`: fog on and edge marking on. The fog colour is
+`0x1F7FFF` (white), the offset `0x7555`, and the 32-entry table ramps
+`0..124`. Fog is now implemented in `g3d.c` (see [the fog worklog](worklog/2026-11-23-fog.md)): the
+PICA LUT is built from those registers and the DS polygon attribute's bit 15
+switches it per batch. The first build left the unit on for the lower-menu
+draws, which turned the menu white; the 3D pass now turns it off again. In this
+field frame the offset is ~92% of the depth range, so the visible change is
+small; a scene with a nearer offset is still needed to judge fog's picture.
+**O3DS_UNTESTED.**
+
 ## 2026-11-16 second pass
 
 - **The missing title gradient was a blend-order bug, not data.** The
@@ -547,11 +572,10 @@ create, run, capture and stop sessions. Both build profiles can run at once.
    the bag and party tall layouts, panel fades and tabs, panel 3D, keep-shown
    while an app runs, and the registered items' real icons. This is the
    largest remaining remaster slice.
-4. Fog (`DISP3DCNT` bit 7): not drawn and counted as unsupported. The
-   reference maps the DS's 32-entry table and offset onto a PICA fog LUT
-   (`port_gx3d_pica.c` `fog_density`/`setup_fog`), which also needs the
-   scene's depth normalization. Weather and long routes are visibly clearer
-   than the DS until this exists.
+4. Fog (`DISP3DCNT` bit 7): the PICA LUT is built from the DS table, colour,
+   offset and shift, and the polygon attribute's bit 15 switches it per batch
+   (`g3d.c`). The field's own offset is far, so a scene with a nearer offset
+   (weather, a route) still needs a picture check against the DS.
 5. The colour grade on 3D textures (the remaster's `grade on`).
 6. Measure the worst-case scenes (outdoor routes, battle, rain) the same way
    as the interior field, then a 10-minute steady run. The interior field has
