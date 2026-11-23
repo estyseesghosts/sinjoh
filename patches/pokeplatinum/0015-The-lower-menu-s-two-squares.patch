@@ -1,0 +1,610 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sinjoh <noreply@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 18:00:00 -0800
+Subject: [PATCH] The lower menu's two squares (SDK_PORT_3DS)
+
+The two squares under the lower menu's buttons show the registered
+items' pictures and use them. The first is the item on Y; the second
+the one that was on Y before it: REGISTER in the bag moves the item
+that was on Y to the second square, DESELECT takes an item off either.
+The second square's item is the port's (items.txt), not the save's;
+it's shown only while the bag has it.
+
+A tap on a square uses its item as Y does (RegisteredItem_PortUse: Y's
+work with any item; sub_02069238 calls it with the registered one), the
+field taking the press with its input (FieldInput's portItem2 for the
+second). With the menu open the cursor goes onto the squares (Up and
+Down round the column and the squares, Left and Right between them) and
+A uses the item. The pictures are read from itemtool/itemdata/
+item_icon.narc by the game and drawn by the engine's atlas.
+---
+ include/item_use_functions.h                      | 5
+ include/overlay005/field_control.h                | 5
+ include/start_menu.h                              | 9
+ src/applications/bag/main.c                       | 33
+ src/item_use_functions.c                          | 12
+ src/overlay005/field_control.c                    | 27
+ src/start_menu.c                                  | 256
+ 7 files changed
+
+diff --git a/include/item_use_functions.h b/include/item_use_functions.h
+--- a/include/item_use_functions.h
++++ b/include/item_use_functions.h
+@@ -73,5 +73,10 @@
+ void ItemUseContext_Init(FieldSystem *fieldSystem, ItemUseContext *param1);
+ BOOL BerryPatch_IsEmpty(const ItemUseContext *usageContext);
+ BOOL sub_02069238(FieldSystem *fieldSystem);
++#ifdef SDK_PORT_3DS
++// (the 3DS remaster's lower menu: its second square's item used as Y uses
++// the registered one)
++BOOL RegisteredItem_PortUse(FieldSystem *fieldSystem, u16 item);
++#endif
+ 
+ #endif // POKEPLATINUM_ITEM_USE_FUNCTIONS_H
+diff --git a/include/overlay005/field_control.h b/include/overlay005/field_control.h
+--- a/include/overlay005/field_control.h
++++ b/include/overlay005/field_control.h
+@@ -16,7 +16,12 @@
+     u16 dummy3 : 1;
+     u16 dummy4 : 1;
+     u16 dummy5 : 1;
++#ifdef SDK_PORT_3DS
++    u16 portItem2 : 1; // (the 3DS remaster's lower menu: its second square tapped)
++    u16 padding : 3;
++#else
+     u16 padding : 4;
++#endif
+     u8 playerDir;
+     s8 transitionDir;
+     u16 pressedKeys;
+diff --git a/include/start_menu.h b/include/start_menu.h
+--- a/include/start_menu.h
++++ b/include/start_menu.h
+@@ -83,6 +83,15 @@
+ // can be used, and opens the menu when one's tapped.
+ void StartMenu_PortUpdateButtons(FieldSystem *fieldSystem);
+ BOOL StartMenu_PortTapOpens(void);
++// The lower menu's two squares (the registered items): the item each one
++// uses now (0: none, or not one the bag has: the second's is the port's,
++// not the save's), and the square tapped (1 or 2; 0: none), taken once a
++// frame by the field.
++u16 StartMenu_PortSquareItem(FieldSystem *fieldSystem, int square);
++int StartMenu_PortTakeSquarePress(void);
++// (the bag's) An item registered (on Y, the first square): the one that was
++// there goes to the second square; or taken off either (ITEM_NONE).
++void StartMenu_PortRegisterItem(void *bag, u16 item, BOOL on);
+ #endif
+ 
+ #endif // POKEPLATINUM_START_MENU_H
+diff --git a/src/applications/bag/main.c b/src/applications/bag/main.c
+--- a/src/applications/bag/main.c
++++ b/src/applications/bag/main.c
+@@ -49,6 +49,15 @@
+ #include "trainer_info.h"
+ #include "unk_0208C098.h"
+ #include "vram_transfer.h"
++
++#ifdef SDK_PORT_3DS
++#include <stdbool.h>
++
++// (the 3DS remaster's lower menu: its two squares, the registered items)
++extern void StartMenu_PortRegisterItem(void *bag, u16 item, BOOL on);
++extern int kj_lowermenu_item2(void);
++extern bool kj_lowermenu_available(void);
++#endif
+ 
+ #include "res/graphics/bag/bag_graphics.naix"
+ #include "res/text/bank/bag.h"
+@@ -1953,6 +1962,16 @@
+     }
+ }
+ 
++#ifdef SDK_PORT_3DS
++// (the 3DS remaster: an item on one of the lower menu's two squares, the
++// registered one or the second)
++static BOOL BagPort_OnSquare(BagController *controller, u16 item)
++{
++    return item != ITEM_NONE && (Bag_GetRegisteredItem(controller->bag) == item ||
++        (kj_lowermenu_available() && (u16)kj_lowermenu_item2() == item));
++}
++#endif
++
+ static void MakeItemActionsMenu(BagController *controller)
+ {
+     void *itemData;
+@@ -2003,7 +2022,11 @@
+             }
+         }
+         if (Item_Get(itemData, ITEM_PARAM_CAN_REGISTER)) {
++#ifdef SDK_PORT_3DS
++            if (BagPort_OnSquare(controller, controller->bagCtx->selectedItem)) { // (either square's)
++#else
+             if (Bag_GetRegisteredItem(controller->bag) == controller->bagCtx->selectedItem) {
++#endif
+                 itemActions[itemActionsIdx] = ITEM_ACTION_DESELECT;
+             } else {
+                 itemActions[itemActionsIdx] = ITEM_ACTION_REGISTER;
+@@ -2505,7 +2528,12 @@
+ 
+ static int ItemActionFunc_Register(BagController *controller)
+ {
++#ifdef SDK_PORT_3DS
++    // (on Y and the lower menu's first square; what was there to its second)
++    StartMenu_PortRegisterItem(controller->bag, controller->bagCtx->selectedItem, TRUE);
++#else
+     Bag_RegisterItem(controller->bag, controller->bagCtx->selectedItem);
++#endif
+     ListMenu_Draw(controller->itemList);
+     BagUI_CloseItemActionsMenu(controller);
+     Window_ScheduleCopyToVRAM(&controller->windows[BAG_UI_WINDOW_ITEM_DESCRIPTION]);
+@@ -2516,7 +2544,12 @@
+ 
+ static int ItemActionFunc_Deselect(BagController *controller)
+ {
++#ifdef SDK_PORT_3DS
++    // (off whichever square it's on)
++    StartMenu_PortRegisterItem(controller->bag, controller->bagCtx->selectedItem, FALSE);
++#else
+     Bag_RegisterItem(controller->bag, ITEM_NONE);
++#endif
+     ListMenu_Draw(controller->itemList);
+     BagUI_CloseItemActionsMenu(controller);
+     Window_ScheduleCopyToVRAM(&controller->windows[BAG_UI_WINDOW_ITEM_DESCRIPTION]);
+diff --git a/src/item_use_functions.c b/src/item_use_functions.c
+--- a/src/item_use_functions.c
++++ b/src/item_use_functions.c
+@@ -1039,6 +1039,15 @@
+ }
+ 
+ BOOL sub_02069238(FieldSystem *fieldSystem)
++#ifdef SDK_PORT_3DS
++{
++    return RegisteredItem_PortUse(fieldSystem, (u16)Bag_GetRegisteredItem(SaveData_GetBag(fieldSystem->saveData)));
++}
++
++// Y's work with any item (the registered one, or the 3DS remaster's lower
++// menu's second square's).
++BOOL RegisteredItem_PortUse(FieldSystem *fieldSystem, u16 portItem)
++#endif
+ {
+     ItemFieldUseContext *usageContext;
+     ItemFieldUseFunc useInField;
+@@ -1056,6 +1065,9 @@
+     }
+ 
+     item = (u16)Bag_GetRegisteredItem(SaveData_GetBag(fieldSystem->saveData));
++#ifdef SDK_PORT_3DS
++    item = portItem;
++#endif
+     itemUseFuncIdx = (u16)Item_LoadParam(item, ITEM_PARAM_FIELD_USE_FUNC, HEAP_ID_FIELD2);
+     checkUse = (ItemCheckUseFunc)ItemUseFunction_Get(ITEM_FUNC_CHECK_CAN_USE, itemUseFuncIdx);
+     useInField = (ItemFieldUseFunc)ItemUseFunction_Get(ITEM_FUNC_USE_IN_FIELD, itemUseFuncIdx);
+diff --git a/src/overlay005/field_control.c b/src/overlay005/field_control.c
+--- a/src/overlay005/field_control.c
++++ b/src/overlay005/field_control.c
+@@ -109,6 +109,9 @@
+     input->dummy3 = FALSE;
+     input->dummy4 = FALSE;
+     input->dummy5 = FALSE;
++#ifdef SDK_PORT_3DS
++    input->portItem2 = FALSE;
++#endif
+     input->playerDir = DIR_NONE;
+     input->transitionDir = DIR_NONE;
+ }
+@@ -126,8 +129,9 @@
+ 
+ #ifdef SDK_PORT_3DS
+     // The 3DS remaster's lower screen as the start menu: its buttons, and a
+-    // tap on one opening the menu as X does.
++    // tap on one opening the menu as X does (or a square's item used).
+     StartMenu_PortUpdateButtons(fieldSystem);
++    int square;
+ #endif
+ 
+     if (moveState == PLAYER_MOVE_STATE_END || moveState == PLAYER_MOVE_STATE_NONE) {
+@@ -138,12 +142,21 @@
+         if (StartMenu_PortTapOpens()) {
+             input->menu = TRUE;
+         }
++
++        square = StartMenu_PortTakeSquarePress();
+ #endif
+ 
+         if (pressedKeys & PAD_BUTTON_Y) {
+             input->registeredItem = TRUE;
+         }
+-
++#ifdef SDK_PORT_3DS
++        // (the lower menu's squares: the first as Y, the second its item)
++        if (square == 1) {
++            input->registeredItem = TRUE;
++        } else if (square == 2) {
++            input->portItem2 = TRUE;
++        }
++#endif
+         if (pressedKeys & PAD_BUTTON_A) {
+             input->interact = TRUE;
+         }
+@@ -338,6 +351,11 @@
+     if (input->registeredItem && sub_02069238(fieldSystem) == TRUE) {
+         return TRUE;
+     }
++#ifdef SDK_PORT_3DS
++    if (input->portItem2 && RegisteredItem_PortUse(fieldSystem, StartMenu_PortSquareItem(fieldSystem, 2)) == TRUE) {
++        return TRUE;
++    }
++#endif
+ 
+     if (input->menu && FieldSystem_IsInValidLocation(fieldSystem) == TRUE) {
+         Sound_PlayEffect(SEQ_SE_DP_WIN_OPEN_sseq);
+@@ -541,6 +559,11 @@
+     if (input->registeredItem && sub_02069238(fieldSystem) == TRUE) {
+         return TRUE;
+     }
++#ifdef SDK_PORT_3DS
++    if (input->portItem2 && RegisteredItem_PortUse(fieldSystem, StartMenu_PortSquareItem(fieldSystem, 2)) == TRUE) {
++        return TRUE;
++    }
++#endif
+ 
+     if (input->menu) {
+         Sound_PlayEffect(SEQ_SE_DP_WIN_OPEN_sseq);
+diff --git a/src/start_menu.c b/src/start_menu.c
+--- a/src/start_menu.c
++++ b/src/start_menu.c
+@@ -186,6 +186,7 @@
+ #ifdef SDK_PORT_3DS
+ static BOOL StartMenu_PortButtons(FieldSystem *fieldSystem, u32 hideOptionFlags, u32 *outButtons);
+ static void StartMenu_PortInit(FieldSystem *fieldSystem, StartMenu *menu, u32 optionCount, u32 buttons);
++static u32 StartMenu_PortSquareButtons(FieldSystem *fieldSystem);
+ static BOOL StartMenu_PortSelect(FieldTask *fieldTask);
+ static BOOL StartMenu_PortExitTownMap(FieldTask *fieldTask);
+ #endif
+@@ -301,6 +302,11 @@
+ extern void kj_lowermenu_set_buttons(u32 mask);
+ extern int kj_lowermenu_take_press(void);
+ extern int kj_lowermenu_press_pending(void);
++extern bool kj_lowermenu_available(void);
++extern void kj_lowermenu_set_item(int square, int item, int icon_member, int palette_member,
++                                  const u8 *tiles, const u16 *colors);
++extern int kj_lowermenu_item2(void);
++extern void kj_lowermenu_set_item2(int item);
+ 
+ // The lower menu's buttons, top to bottom (its NITRO_LOWERMENU_...).
+ enum PortMenuButton {
+@@ -315,6 +321,13 @@
+     PORT_BUTTON_COUNT
+ };
+ 
++// The two squares under the buttons (the registered items): pressed as
++// buttons are, after them.
++#define PORT_BUTTON_ITEM1 8 // the item on Y
++#define PORT_BUTTON_ITEM2 9 // the second one
++#define PORT_PRESSES      10 // the buttons and the squares
++#define PORT_IS_SQUARE(button) ((button) == PORT_BUTTON_ITEM1 || (button) == PORT_BUTTON_ITEM2)
++
+ // Each button's start menu entry (-1: the port's own).
+ static const s8 sPortButtonOption[PORT_BUTTON_COUNT] = {
+     [PORT_BUTTON_MAP] = -1,
+@@ -332,6 +345,10 @@
+ static u32 sPortOptionCount; // its entries (menu->options)
+ static int sPortCursor = -1; // its cursor, a button (kept from one opening to the next)
+ static u32 sPortFieldButtons; // the buttons the field said can be used (StartMenu_PortUpdateButtons)
++static int sPortSquarePress; // a square tapped, its item to be used by the field (1, 2; 0 none)
++static int sPortItem2Key = -1, sPortItem2Owned; // (the second square's item: whether the bag has it)
++static u16 sPortShownItem[2]; // the item each square's picture was read for
++static bool sPortShownValid[2]; // (its picture could be read)
+ #endif
+ 
+ void StartMenu_Open(FieldSystem *fieldSystem)
+@@ -596,6 +613,10 @@
+     u32 portButtons = 0;
+ 
+     sPortMode = kj_lowermenu_active() && StartMenu_PortButtons(fieldSystem, menu->hideOptionFlags, &portButtons);
++    if (sPortMode) {
++        sPortItem2Key = -1; // (the bag looked at again)
++        portButtons |= StartMenu_PortSquareButtons(fieldSystem);
++    }
+ #endif
+ 
+     Window_Add(fieldSystem->bgConfig, &menu->primaryWindow, BG_LAYER_MAIN_3, 20, 1, 11, optionCount * 3, 12, BASE_TILE_MESSAGE_WINDOW - 11 * 22);
+@@ -1944,6 +1965,188 @@
+     return StartMenu_GetNormalHiddenOptions(fieldSystem);
+ }
+ 
++// A little-endian 32-bit field of a Nitro file.
++static u32 StartMenu_PortRead32(const u8 *p)
++{
++    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
++}
++
++// The data after `magic`'s block in a Nitro file (pokeplatinum-3ds's
++// NitroPort_NitroBlock, port_lowermap.c).
++static const u8 *StartMenu_PortNitroBlock(const u8 *file, u32 size, const char *magic,
++                                          u32 *blockSize)
++{
++    if (file == NULL || size < 16) {
++        return NULL;
++    }
++
++    u32 p = (u32)file[12] | ((u32)file[13] << 8);
++    u32 n = (u32)file[14] | ((u32)file[15] << 8);
++
++    for (u32 i = 0; i < n && p <= size - 8; i++) {
++        u32 len = StartMenu_PortRead32(file + p + 4);
++
++        if (memcmp(file + p, magic, 4) == 0) {
++            *blockSize = (len < 8 || len > size - p) ? size - p - 8 : len - 8;
++            return file + p + 8;
++        }
++        if (len < 8 || len > size - p) {
++            break;
++        }
++        p += len;
++    }
++
++    return NULL;
++}
++
++// One of the squares' items read from the icon NARC: its 32x32 4bpp picture
++// (sixteen tiles in rows of four) and its sixteen colours. False if the
++// members are not as expected.
++static BOOL StartMenu_PortReadItemPicture(u16 item, u8 tiles[16][32], u16 colors[16])
++{
++    int icon = Item_FileID(item, ITEM_FILE_TYPE_ICON);
++    int palette = Item_FileID(item, ITEM_FILE_TYPE_PALETTE);
++    u32 ncgrSize = NARC_GetMemberSizeByIndexPair(NARC_INDEX_ITEMTOOL__ITEMDATA__ITEM_ICON, icon);
++    u32 nclrSize = NARC_GetMemberSizeByIndexPair(NARC_INDEX_ITEMTOOL__ITEMDATA__ITEM_ICON, palette);
++    u8 *ncgr = ncgrSize >= 0x20 && ncgrSize <= 0x8000 ? Heap_Alloc(HEAP_ID_FIELD2, ncgrSize) : NULL;
++    u8 *nclr = nclrSize >= 0x20 && nclrSize <= 0x8000 ? Heap_Alloc(HEAP_ID_FIELD2, nclrSize) : NULL;
++    BOOL ok = FALSE;
++
++    if (ncgr != NULL && nclr != NULL) {
++        NARC_ReadWholeMemberByIndexPair(ncgr, NARC_INDEX_ITEMTOOL__ITEMDATA__ITEM_ICON, icon);
++        NARC_ReadWholeMemberByIndexPair(nclr, NARC_INDEX_ITEMTOOL__ITEMDATA__ITEM_ICON, palette);
++
++        u32 charsSize = 0;
++        u32 palSize = 0;
++        const u8 *chars = StartMenu_PortNitroBlock(ncgr, ncgrSize, "RAHC", &charsSize);
++        const u8 *pal = StartMenu_PortNitroBlock(nclr, nclrSize, "TTLP", &palSize);
++
++        if (chars != NULL && pal != NULL && charsSize >= 24 && palSize >= 16) {
++            u32 dataSize = StartMenu_PortRead32(chars + 16);
++            u32 dataOffset = StartMenu_PortRead32(chars + 20);
++            u32 colorOffset = StartMenu_PortRead32(pal + 12);
++
++            if (dataOffset <= charsSize && dataSize <= charsSize - dataOffset &&
++                dataSize >= 16u * 32u && colorOffset <= palSize && palSize - colorOffset >= 32) {
++                MI_CpuCopy8(chars + dataOffset, tiles, 16 * 32);
++                for (int i = 0; i < 16; i++) {
++                    colors[i] = (u16)(pal[colorOffset + 2 * i] | (pal[colorOffset + 2 * i + 1] << 8));
++                }
++                ok = TRUE;
++            }
++        }
++    }
++
++    if (ncgr != NULL) {
++        Heap_Free(ncgr);
++    }
++    if (nclr != NULL) {
++        Heap_Free(nclr);
++    }
++    return ok;
++}
++
++// The second square's item, if the bag has it (the port keeps it, not the
++// save: another adventure's, or one not had yet, isn't shown). Looked up
++// again when it changes (Bag_CanRemoveItem reads the item's data).
++static BOOL StartMenu_PortItem2Owned(FieldSystem *fieldSystem, u16 item)
++{
++    if (item != sPortItem2Key) {
++        sPortItem2Key = item;
++        sPortItem2Owned = item != ITEM_NONE && item < NUM_ITEMS &&
++            Bag_CanRemoveItem(SaveData_GetBag(fieldSystem->saveData), item, 1, HEAP_ID_FIELD2);
++    }
++
++    return sPortItem2Owned;
++}
++
++u16 StartMenu_PortSquareItem(FieldSystem *fieldSystem, int square)
++{
++    u16 registered = (u16)Bag_GetRegisteredItem(SaveData_GetBag(fieldSystem->saveData));
++    u16 item = (u16)kj_lowermenu_item2();
++
++    if (square == 1) {
++        return registered;
++    }
++
++    return item != registered && StartMenu_PortItem2Owned(fieldSystem, item) ? item : ITEM_NONE;
++}
++
++// A square's item to the port (its picture read once per item), and the
++// squares that can be used now: an item there, and not where Y does nothing
++// (the Battle Tower's salon, the Pal Park).
++static u32 StartMenu_PortSquareButtons(FieldSystem *fieldSystem)
++{
++    static u8 tiles[16][32];
++    static u16 colors[16];
++    BOOL usable = !FieldSystem_IsInBattleTowerSalon(fieldSystem) &&
++        !SystemFlag_CheckInPalPark(SaveData_GetVarsFlags(fieldSystem->saveData));
++    u32 buttons = 0;
++
++    for (int square = 1; square <= 2; square++) {
++        u16 item = StartMenu_PortSquareItem(fieldSystem, square);
++
++        if (sPortShownItem[square - 1] != item) {
++            sPortShownItem[square - 1] = item;
++            sPortShownValid[square - 1] = item != ITEM_NONE &&
++                StartMenu_PortReadItemPicture(item, tiles, colors);
++        }
++
++        kj_lowermenu_set_item(square - 1, item,
++                              item != ITEM_NONE ? Item_FileID(item, ITEM_FILE_TYPE_ICON) : 0,
++                              item != ITEM_NONE ? Item_FileID(item, ITEM_FILE_TYPE_PALETTE) : 0,
++                              sPortShownValid[square - 1] ? (const u8 *)tiles : NULL,
++                              sPortShownValid[square - 1] ? colors : NULL);
++
++        if (item != ITEM_NONE && usable) {
++            buttons |= 1u << (PORT_BUTTON_ITEM1 + square - 1);
++        }
++    }
++
++    return buttons;
++}
++
++int StartMenu_PortTakeSquarePress(void)
++{
++    int square = sPortSquarePress;
++
++    sPortSquarePress = 0;
++    return square;
++}
++
++void StartMenu_PortRegisterItem(void *bagData, u16 item, BOOL on)
++{
++    Bag *bag = bagData;
++    u16 registered = (u16)Bag_GetRegisteredItem(bag);
++    u16 second = (u16)kj_lowermenu_item2();
++
++    // (without the lower menu, as the DS's: no second square)
++    if (!kj_lowermenu_available()) {
++        Bag_RegisterItem(bag, on ? item : ITEM_NONE);
++        return;
++    }
++
++    if (on) {
++        // On Y; the one that was there to the second square (or, the item
++        // the second's, the second's empty now).
++        Bag_RegisterItem(bag, item);
++
++        if (registered != ITEM_NONE && registered != item) {
++            second = registered;
++        } else if (second == item) {
++            second = ITEM_NONE;
++        }
++    } else if (registered == item) {
++        Bag_RegisterItem(bag, ITEM_NONE);
++    } else if (second == item) {
++        second = ITEM_NONE;
++    }
++
++    if (second != (u16)kj_lowermenu_item2()) {
++        kj_lowermenu_set_item2(second);
++    }
++}
++
+ void StartMenu_PortUpdateButtons(FieldSystem *fieldSystem)
+ {
+     u32 buttons = 0;
+@@ -1956,6 +2159,7 @@
+         StartMenu_PortButtons(fieldSystem, StartMenu_PortHiddenOptions(fieldSystem), &buttons);
+     }
+ 
++    buttons |= StartMenu_PortSquareButtons(fieldSystem); // (as Y: wherever the field reads it)
+     sPortFieldButtons = buttons;
+     kj_lowermenu_set_buttons(buttons);
+ }
+@@ -1971,22 +2175,35 @@
+     // A tap on a button that can't be used here (made before the field
+     // said so: during a warp's fade, say) or on POKéTCH (with the menu
+     // closed, the panel's the Pokétch already): nothing.
+-    if (button >= PORT_BUTTON_COUNT || button == PORT_BUTTON_POKETCH || !(sPortFieldButtons & (1u << button))) {
++    if (button >= PORT_PRESSES || (!PORT_IS_SQUARE(button) && button == PORT_BUTTON_POKETCH) ||
++        !(sPortFieldButtons & (1u << button))) {
+         kj_lowermenu_take_press();
+         return FALSE;
+     }
+ 
++    // A square: its item used, as Y uses the registered one (the menu
++    // stays closed; the item's own sounds).
++    if (PORT_IS_SQUARE(button)) {
++        kj_lowermenu_take_press();
++        sPortSquarePress = button - PORT_BUTTON_ITEM1 + 1;
++        return FALSE;
++    }
++
+     return TRUE;
+ }
+ 
+ static void StartMenu_PortSetCursor(FieldSystem *fieldSystem, StartMenu *menu, int button)
+ {
+-    if (button < 0 || button >= PORT_BUTTON_COUNT) {
++    if (button < 0 || button >= PORT_PRESSES) {
+         return;
+     }
+ 
+     sPortCursor = button;
+     kj_lowermenu_set_selection(button);
++
++    if (PORT_IS_SQUARE(button)) {
++        return; // (no entry of the start menu's)
++    }
+ 
+     // The start menu's own cursor on the same entry, when the button is one:
+     // the DS's menu opens on it too.
+@@ -2063,25 +2280,38 @@
+     StartMenu *menu = FieldTask_GetEnv(fieldTask);
+     int button = kj_lowermenu_take_press();
+ 
+-    if (button >= 0 && button < PORT_BUTTON_COUNT && (sPortButtons & (1u << button))) {
+-        Sound_PlayEffect(SE_CONFIRM_sseq_3);
++    if (button >= 0 && button < PORT_PRESSES && (sPortButtons & (1u << button))) {
++        if (!PORT_IS_SQUARE(button)) {
++            Sound_PlayEffect(SE_CONFIRM_sseq_3);
++        }
+         StartMenu_PortSetCursor(fieldSystem, menu, button);
+     } else if (JOY_NEW(PAD_BUTTON_A) && sPortCursor >= 0) {
+-        Sound_PlayEffect(SE_CONFIRM_sseq_3);
++        if (!PORT_IS_SQUARE(sPortCursor)) {
++            Sound_PlayEffect(SE_CONFIRM_sseq_3);
++        }
+         button = sPortCursor;
+     } else if (JOY_NEW(PAD_BUTTON_B | PAD_BUTTON_X)) {
+         Sound_PlayEffect(SE_CONFIRM_sseq_3);
+         menu->state = START_MENU_STATE_END;
+         return TRUE;
+     } else {
+-        if (JOY_NEW(PAD_KEY_UP | PAD_KEY_DOWN) && sPortCursor >= 0) {
+-            // The next button that can be used, round the column.
+-            int step = JOY_NEW(PAD_KEY_UP) ? PORT_BUTTON_COUNT - 1 : 1;
++        if (JOY_NEW(PAD_KEY_UP | PAD_KEY_DOWN | PAD_KEY_LEFT | PAD_KEY_RIGHT) && sPortCursor >= 0) {
++            // The next control that can be used, round the column and its
++            // two squares (Up / Down; Left / Right between the squares).
++            int step = JOY_NEW(PAD_KEY_UP | PAD_KEY_LEFT) ? PORT_PRESSES - 1 : 1;
+             int next = sPortCursor;
+ 
++            if (JOY_NEW(PAD_KEY_LEFT | PAD_KEY_RIGHT) && !PORT_IS_SQUARE(sPortCursor)) {
++                return TRUE;
++            }
++
+             do {
+-                next = (next + step) % PORT_BUTTON_COUNT;
++                next = (next + step) % PORT_PRESSES;
+             } while (!(sPortButtons & (1u << next)) && next != sPortCursor);
++
++            if (JOY_NEW(PAD_KEY_LEFT | PAD_KEY_RIGHT) && !PORT_IS_SQUARE(next)) {
++                return TRUE;
++            }
+ 
+             if (next != sPortCursor) {
+                 Sound_PlayEffect(SEQ_SE_DP_SELECT78_sseq);
+@@ -2089,6 +2319,14 @@
+             }
+         }
+ 
++        return TRUE;
++    }
++
++    // A square: the menu goes and the field uses its item (as Y), the
++    // menu's own sounds none (the item's own).
++    if (PORT_IS_SQUARE(button)) {
++        sPortSquarePress = button - PORT_BUTTON_ITEM1 + 1;
++        menu->state = START_MENU_STATE_END;
+         return TRUE;
+     }
+ 
+-- 
+2.43.0
+

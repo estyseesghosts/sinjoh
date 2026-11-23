@@ -473,3 +473,23 @@ that file, so concurrent recipes cannot see each other's temp.
 parallel-safe in a tree that recursive make enters more than once. Use a
 per-invocation name; the final rename is atomic on the same directory.
 
+
+## Editing build/upstream while a build is running mixes objects
+
+**Symptom.** A profile build ended with
+`build_guard: stale object .../src/applications/bag/main.o is older than
+.../build/upstream/src/applications/bag/main.c` (50 such lines) and
+`build_guard: refusing to link a mixed build`, not a compiler error.
+
+**Cause.** The game sources in `build/upstream` were edited while make was
+already compiling the same tree. Files compiled before the edit are older than
+the new source, and make's dependency walk for the already-started target does
+not reconsider the objects it finished earlier, so the link would mix them.
+
+**Fix.** Let the build finish or stop it, then start again: make recompiles
+every object older than its source (and its dependency files) and links once.
+The guard is correct to refuse the first link.
+
+**Transferable.** Do not edit a source tree in the middle of its build and
+expect the result to be coherent; the "stale object" guard is the build
+telling you the artefact would be a mixture, not a missing-rule bug.

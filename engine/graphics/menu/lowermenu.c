@@ -52,6 +52,9 @@
 #define BTN_COUNT 8
 #define ITEM_Y 203
 #define ITEM_W 34
+#define SQUARE_COUNT 2
+#define PRESS_COUNT (BTN_COUNT + SQUARE_COUNT)
+#define SQUARE_X(i) (BTN_X + (i) * (ITEM_W + 4))
 
 #define RGBA(r, g, b) ((uint32_t)(r) | ((uint32_t)(g) << 8) | ((uint32_t)(b) << 16) | 0xFF000000u)
 
@@ -210,6 +213,43 @@ static uint16_t white_slot(void)
     return (t.valid && !t.transparent) ? t.slot : (uint16_t)0xFFFF;
 }
 
+/* ------------------------------------------------------ the squares' items */
+
+/*
+ * The two squares under the buttons hold the registered items. The game
+ * hands each one its item and the picture it draws, a 32x32 4bpp DS tile
+ * set (sixteen tiles in rows of four) with a sixteen-colour palette, read
+ * from itemtool/itemdata/item_icon.narc (pokeplatinum-3ds's
+ * NitroPort_LowerMenuSetItem). The engine only converts and draws it.
+ */
+typedef struct item_picture {
+    uint8_t tiles[16][32];
+    uint16_t colors[16];
+    kj_palette pal;
+    int item;
+    int icon_member;
+    int palette_member;
+    bool valid;
+} item_picture;
+
+static item_picture s_items[SQUARE_COUNT];
+static int s_item2; /* the port's second-square item (items.txt) */
+static char s_root[128];
+
+static void load_item2(void)
+{
+    char path[160];
+    snprintf(path, sizeof(path), "%s/items.txt", s_root);
+    FILE *f = fopen(path, "r");
+    if (f != NULL) {
+        int item = 0;
+        if (fscanf(f, "%d", &item) == 1 && item > 0) {
+            s_item2 = item;
+        }
+        fclose(f);
+    }
+}
+
 static int glyph_index(char ch)
 {
     if (ch >= 'a' && ch <= 'z') {
@@ -242,9 +282,12 @@ bool kj_lowermenu_init(const char *root)
     build_tiles();
     s_selection = -1;
     s_field_on = false;
-    s_buttons = 0xFFu;
+    s_buttons = 0x3FFu;
     s_press = -1;
     s_touch_was = false;
+    memset(s_items, 0, sizeof(s_items));
+    snprintf(s_root, sizeof(s_root), "%s", root);
+    load_item2();
 
     /* The game turns the menu on and off where the DS's lower screen is the
      * field's (the Poketch's bottom-screen handlers); this file only lets a
@@ -279,7 +322,7 @@ void kj_lowermenu_set_active(bool on)
 
 void kj_lowermenu_set_selection(int index)
 {
-    s_selection = (index >= 0 && index < BTN_COUNT) ? index : -1;
+    s_selection = (index >= 0 && index < PRESS_COUNT) ? index : -1;
 }
 
 int kj_lowermenu_selection(void)
@@ -289,12 +332,67 @@ int kj_lowermenu_selection(void)
 
 void kj_lowermenu_set_buttons(uint32_t mask)
 {
-    s_buttons = mask & 0xFFu;
+    s_buttons = mask & ((1u << PRESS_COUNT) - 1u);
 }
 
 uint32_t kj_lowermenu_buttons(void)
 {
     return s_buttons;
+}
+
+bool kj_lowermenu_available(void)
+{
+    return s_enabled;
+}
+
+void kj_lowermenu_set_item(int square, int item, int icon_member, int palette_member,
+                           const uint8_t *tiles, const uint16_t *colors)
+{
+    if (square < 0 || square >= SQUARE_COUNT) {
+        return;
+    }
+    item_picture *pic = &s_items[square];
+
+    item = item > 0 ? item : 0;
+    if (pic->item == item &&
+        (item == 0 || (pic->icon_member == icon_member && pic->palette_member == palette_member))) {
+        return;
+    }
+    pic->item = item;
+    pic->icon_member = icon_member;
+    pic->palette_member = palette_member;
+    pic->valid = false;
+    if (item > 0 && tiles != NULL && colors != NULL) {
+        memcpy(pic->tiles, tiles, sizeof(pic->tiles));
+        memcpy(pic->colors, colors, sizeof(pic->colors));
+        pic->pal.colors = pic->colors;
+        pic->pal.count = 16;
+        pic->valid = true;
+    }
+}
+
+int kj_lowermenu_item2(void)
+{
+    return s_item2;
+}
+
+void kj_lowermenu_set_item2(int item)
+{
+    item = item > 0 ? item : 0;
+    if (item == s_item2) {
+        return;
+    }
+    s_item2 = item;
+
+    char path[160];
+    snprintf(path, sizeof(path), "%s/items.txt", s_root);
+    FILE *f = fopen(path, "w");
+    if (f != NULL) {
+        fprintf(f, "%d\n", item);
+        fclose(f);
+    } else {
+        kj_log("[menu] can't write %s", path);
+    }
 }
 
 int kj_lowermenu_take_press(void)
@@ -327,6 +425,15 @@ static void sample_touch(void)
                 break;
             }
         }
+        if (s_press < 0) {
+            for (int i = 0; i < SQUARE_COUNT; ++i) {
+                const int x0 = SQUARE_X(i);
+                if (x >= x0 && x < x0 + ITEM_W && y >= ITEM_Y && y < ITEM_Y + ITEM_W) {
+                    s_press = BTN_COUNT + i;
+                    break;
+                }
+            }
+        }
     }
     s_touch_was = down;
 }
@@ -343,7 +450,7 @@ void kj_lowermenu_draw(const kj_frame_input *in, int engine)
      * each rectangle's colour). The PICA path is the one the game's own
      * layers use: texture x vertex colour, alpha-tested, one draw. */
     const uint16_t white = white_slot();
-    kj_g2d_tile_rect chrome[24];
+    kj_g2d_tile_rect chrome[40];
     int nc = 0;
     if (white != (uint16_t)0xFFFF) {
         chrome[nc++] = (kj_g2d_tile_rect){ 0, 0, 320, 240, white, COL_BG };
@@ -364,12 +471,24 @@ void kj_lowermenu_draw(const kj_frame_input *in, int engine)
                                                    COL_ACCENT };
             }
         }
-        for (int i = 0; i < 2; ++i) {
-            const int x = BTN_X + i * (ITEM_W + 4);
+        for (int i = 0; i < SQUARE_COUNT; ++i) {
+            const int x = SQUARE_X(i);
+            const bool on = ((s_buttons >> (BTN_COUNT + i)) & 1u) != 0;
             chrome[nc++] = (kj_g2d_tile_rect){ x, ITEM_Y, x + ITEM_W, ITEM_Y + ITEM_W, white,
                                                COL_BORDER };
             chrome[nc++] = (kj_g2d_tile_rect){ x + 2, ITEM_Y + 2, x + ITEM_W - 2,
                                                ITEM_Y + ITEM_W - 2, white, COL_BTN };
+            if (on && s_selection == BTN_COUNT + i) {
+                /* The selected square's frame, where a button has its bar. */
+                chrome[nc++] = (kj_g2d_tile_rect){ x - 2, ITEM_Y - 2, x + ITEM_W + 2, ITEM_Y,
+                                                   white, COL_ACCENT };
+                chrome[nc++] = (kj_g2d_tile_rect){ x - 2, ITEM_Y + ITEM_W, x + ITEM_W + 2,
+                                                   ITEM_Y + ITEM_W + 2, white, COL_ACCENT };
+                chrome[nc++] = (kj_g2d_tile_rect){ x - 2, ITEM_Y, x, ITEM_Y + ITEM_W, white,
+                                                   COL_ACCENT };
+                chrome[nc++] = (kj_g2d_tile_rect){ x + ITEM_W, ITEM_Y, x + ITEM_W + 2,
+                                                   ITEM_Y + ITEM_W, white, COL_ACCENT };
+            }
         }
         kj_g2d_tiles(SCREEN, chrome, nc);
     }
@@ -400,15 +519,26 @@ void kj_lowermenu_draw(const kj_frame_input *in, int engine)
         }
         push_text(tiles, &nt, BTN_X + 16, y + 6, LABELS[i], tint);
     }
-    /* Registered items: a Poké Ball and the bag. */
-    const uint16_t reg_a = icon_slot(1), reg_b = icon_slot(2);
-    if (reg_a != (uint16_t)0xFFFF) {
-        tiles[nt++] = (kj_g2d_tile_rect){ BTN_X + 9, ITEM_Y + 9, BTN_X + 25, ITEM_Y + 25,
-                                          reg_a, 0xFFFFFFFFu };
-    }
-    if (reg_b != (uint16_t)0xFFFF) {
-        tiles[nt++] = (kj_g2d_tile_rect){ BTN_X + ITEM_W + 13, ITEM_Y + 9, BTN_X + ITEM_W + 29,
-                                          ITEM_Y + 25, reg_b, 0xFFFFFFFFu };
+    /* The two squares' items (their pictures from the icon NARC). */
+    for (int i = 0; i < SQUARE_COUNT; ++i) {
+        item_picture *pic = &s_items[i];
+        if (!pic->valid) {
+            continue;
+        }
+        kj_palette_check(&pic->pal);
+        const uint32_t tint =
+            ((s_buttons >> (BTN_COUNT + i)) & 1u) ? 0xFFFFFFFFu : COL_DIM;
+        for (int t = 0; t < 16; ++t) {
+            const kj_tile_ref tile = kj_atlas_tile(0xF5u + (uint32_t)i, pic->tiles[t],
+                                                   (uint32_t)t, false, &pic->pal,
+                                                   0xF210u + (uint32_t)i);
+            if (!tile.valid || tile.transparent) {
+                continue;
+            }
+            const int x = SQUARE_X(i) + 1 + (t % 4) * 8;
+            const int y = ITEM_Y + 1 + (t / 4) * 8;
+            tiles[nt++] = (kj_g2d_tile_rect){ x, y, x + 8, y + 8, tile.slot, tint };
+        }
     }
     kj_g2d_tiles(SCREEN, tiles, nt);
 }

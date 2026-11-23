@@ -22,8 +22,29 @@ opened their app and B returned to the field with the menu. Details are in
 [the worklog](worklog/2026-11-23-lower-menu.md). A second run on
 `sinjoh-1774be6ee504-dirty-dbg` exercised the DPAD cursor: DOWN from BAG
 reached OPTIONS, DOWN wrapped to MAP, UP wrapped back to OPTIONS, and B
-closed the menu. The registered-item squares are drawn but have no touch
-behaviour yet. **O3DS_UNTESTED.**
+closed the menu. The registered-item squares were a drawing only; the
+[two-squares pass](worklog/2026-11-23-squares.md) now gives them the items'
+pictures and tap/A behaviour (details below). **O3DS_UNTESTED.**
+
+## 2026-11-23 the lower menu's two squares
+
+The squares under the buttons now show and use the registered items. The
+first is the item on Y; the second is the one that was on Y before it, kept by
+the port in `<root>/items.txt` and shown while the bag has it. Their pictures
+come from `itemtool/itemdata/item_icon.narc`: the game reads each item's icon
+and palette and hands the 32x32 4bpp picture to the engine, which draws it
+through the atlas. A tap on a square uses its item as Y does; with the menu
+open the cursor walks onto the squares (Up/Down around the column and the
+squares, Left/Right between them) and A uses the item. REGISTER in the bag
+moves the item that was on Y to the second square, DESELECT takes an item off
+either. The patch is `patches/pokeplatinum/0015`; the reference is
+pokeplatinum-3ds's 0041. LOTUS MCP on `sinjoh-5c93e51d91dc-dirty-dbg`
+verified on the real save: the Bicycle's icon (the Town Map's after
+REGISTER, which moved the Bicycle to the second square), a tap on either
+square with the menu closed (both opened the Town Map), DOWN/LEFT/RIGHT onto
+the squares and A using the selected square's item, and a tap on a square
+with the menu open closing it and using the item. See
+[the worklog](worklog/2026-11-23-squares.md). **O3DS_UNTESTED.**
 
 The saved field frame (`f04500.kjd`) was read back for the framing question:
 the scene's viewport is the full `0,0,255,191` (`0xBFFF0000`), so the
@@ -543,9 +564,10 @@ Same harness and session (Snowpoint City, standing), windows at pictures
   agree with the port about that framing, so the next step is a DS emulator's
   picture of the same save rather than a renderer change.
 - The lower-screen start menu is built and drawn; its tap routing, every app it
-  can open and the cursor's wrap were exercised on 2026-11-23, while the
-  registered-item squares have no touch behaviour and the panel apps (map,
-  bag, party, trainer case) are absent.
+  can open and the cursor's wrap were exercised on 2026-11-23. The two
+  registered-item squares now have their items' pictures, tap/A use and the
+  bag's REGISTER/DESELECT flow (patch 0015), while the panel apps (map, bag,
+  party, trainer case) are absent. **O3DS_UNTESTED.**
 - The screens pokeplatinum-3ds lays out in parts are not implemented.
 
 ## Builds and packaging
@@ -584,11 +606,11 @@ create, run, capture and stop sessions. Both build profiles can run at once.
 2. The start menu as the lower menu (reference patch 0032): all eight buttons
    were tapped on 2026-11-23 and each opened its app; B returned to the field.
    The cursor's DOWN/UP wrap was exercised on the same day. The registered-item
-   squares have no touch behaviour yet.
+   squares now show the items' pictures and use them by tap or A (patch 0015);
+   see [the squares worklog](worklog/2026-11-23-squares.md).
 3. The panel's apps (reference 0033/0035/0036): the Town Map in the panel,
    the bag and party tall layouts, panel fades and tabs, panel 3D, keep-shown
-   while an app runs, and the registered items' real icons. This is the
-   largest remaining remaster slice.
+   while an app runs. This is the largest remaining remaster slice.
 4. Fog (`DISP3DCNT` bit 7): the PICA LUT is built from the DS table, colour,
    offset and shift, and the polygon attribute's bit 15 switches it per batch
    (`g3d.c`). The field's own offset is far, so a scene with a nearer offset

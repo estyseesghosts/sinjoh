@@ -26,21 +26,41 @@ bool kj_lowermenu_init(const char *root);
 bool kj_lowermenu_active(void);
 void kj_lowermenu_set_active(bool on);
 
-/* Which button the cursor is on (0..7, or -1 for none: the start menu is
- * closed). The game drives it from its own cursor. */
+/* Which control the cursor is on (0..7: a button; 8..9: a square; -1 for
+ * none: the start menu is closed). The game drives it from its own cursor. */
 void kj_lowermenu_set_selection(int index);
 int kj_lowermenu_selection(void);
 
-/* Which of the eight buttons can be used, a bit each, as the game's start
- * menu says; the rest are drawn dimmed and ignore taps. */
+/* Which of the eight buttons and the two squares can be used, a bit each
+ * (bits 0-7 buttons, 8-9 squares), as the game's start menu says; the rest
+ * are drawn dimmed and ignore taps. */
 void kj_lowermenu_set_buttons(uint32_t mask);
 uint32_t kj_lowermenu_buttons(void);
 
-/* A tap on a button, as that button's index (-1 for none). The game takes
- * it (clearing it) from its field input or its start menu; pending peeks
- * without clearing, so a tap can open the menu on that button. */
+/* A tap on a button or square, as that control's index (-1 for none). The
+ * game takes it (clearing it) from its field input or its start menu;
+ * pending peeks without clearing, so a tap can open the menu on a button. */
 int kj_lowermenu_take_press(void);
 int kj_lowermenu_press_pending(void);
+
+/* The two squares under the buttons hold the registered items: `item` 0
+ * empties the square. `tiles` is the item's 32x32 4bpp picture (sixteen
+ * DS tiles in rows of four) and `colors` its sixteen BGR555 colours, read
+ * from itemtool/itemdata/item_icon.narc; `icon_member` and `palette_member`
+ * identify what `tiles`/`colors` came from, so the game may pass them every
+ * frame and the engine only converts them again when they change
+ * (pokeplatinum-3ds's NitroPort_LowerMenuSetItem). */
+void kj_lowermenu_set_item(int square, int item, int icon_member, int palette_member,
+                           const uint8_t *tiles, const uint16_t *colors);
+
+/* The port's own second-square item (the one on Y before the current one).
+ * It is not part of the save, so it is kept in <root>/items.txt. */
+int kj_lowermenu_item2(void);
+void kj_lowermenu_set_item2(int item);
+
+/* Whether the remaster layout exists at all (menu.txt did not turn it
+ * off), whether or not the field currently shows it. */
+bool kj_lowermenu_available(void);
 
 /* Draw the whole lower screen: chrome, the DS engine's display in the
  * panel, and the buttons. Called instead of kj_screen_draw for the bottom
