@@ -2,6 +2,8 @@
 
 a reimplementation of [pokeplatinum-3ds](https://github.com/gabesud0/pokeplatinum-3ds) that works on the original nintendo 3ds 
 
+this game runs at full-speed on original 2011 3DS hardware. no interpolated 60FPS or stereo 3D. 
+
 with technique as done in [kohjoh](https://github.com/estyseesghosts/kohjoh) and detailed further in [coffeepot](https://github.com/estyseesghosts/coffeepot)
 
 this repository does not include any nintendo assets or code. to play this port, you need your own retail copy of pokemon platinum - SHA-1 `0862ec35b24de5c7e2dcb88c9eea0873110d755c`.
