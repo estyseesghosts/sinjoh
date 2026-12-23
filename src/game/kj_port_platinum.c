@@ -7,7 +7,7 @@
 #include "kj_port.h"
 
 #include "game/kj_port_hooks.h"
-#include "graphics/layout/side_rules.h"
+#include "kj_side_rules.h"
 #include "kj_layouts.h"
 
 #include <nitro.h>
