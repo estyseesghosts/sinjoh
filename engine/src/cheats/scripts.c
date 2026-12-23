@@ -18,6 +18,7 @@
 #define LOAD_STEPS 200000
 #define EVENT_STEPS 20000
 #define MAX_LOG_LINES 100 /* a script may log on every event of a long session */
+#define LOG_LINE_BYTES 200
 #define NO_CHEAT (-1)
 
 typedef struct {
@@ -54,7 +55,7 @@ static struct {
     int script_count;
     handler handlers[MAX_HANDLERS]; /* in the order scripts were loaded */
     int handler_count;
-    uint32_t listening; /* one bit per event */
+    uint64_t listening; /* one bit per event */
     int current;        /* the script that is running, or NO_CHEAT */
     bool loading;
     uint32_t random;
@@ -62,7 +63,7 @@ static struct {
     char game[16];
 } s;
 
-_Static_assert(NITRO_PORT_EVENT_COUNT <= 32, "s.listening has one bit per event");
+_Static_assert(NITRO_PORT_EVENT_COUNT <= 64, "s.listening has one bit per event");
 
 static void *lua_memory(void *user, void *block, size_t old_size, size_t new_size) {
     return kj_heap_resize(user, block, old_size, new_size);
@@ -76,11 +77,22 @@ static void out_of_steps(lua_State *L, lua_Debug *debug) {
 /* ------------------------------------------------- what a script can call */
 
 static int api_log(lua_State *L) {
-    const char *text = luaL_tolstring(L, 1, NULL);
-    if (s.log_lines < MAX_LOG_LINES) {
-        ++s.log_lines;
-        kj_log("[cheats] %s: %.200s", s.scripts[s.current].name, text);
+    if (s.log_lines >= MAX_LOG_LINES) {
+        return 0;
     }
+    ++s.log_lines;
+
+    char line[LOG_LINE_BYTES] = "";
+    size_t used = 0;
+    const int count = lua_gettop(L);
+    for (int i = 1; i <= count && used < sizeof(line) - 1; ++i) {
+        const char *text = luaL_tolstring(L, i, NULL);
+        const int added =
+            snprintf(line + used, sizeof(line) - used, "%s%s", i > 1 ? " " : "", text);
+        used += added > 0 ? (size_t)added : 0;
+        lua_pop(L, 1);
+    }
+    kj_log("[cheats] %s: %s", s.scripts[s.current].name, line);
     return 0;
 }
 
@@ -115,7 +127,7 @@ static int api_listen(lua_State *L) {
     const int function = luaL_ref(L, LUA_REGISTRYINDEX);
     s.handlers[s.handler_count++] =
         (handler){.event = event, .cheat = s.current, .function = function};
-    s.listening |= UINT32_C(1) << event;
+    s.listening |= UINT64_C(1) << event;
     return 0;
 }
 
@@ -157,7 +169,7 @@ static int set_newindex(lua_State *L) {
     const int index = check_switch(L);
     luaL_checktype(L, 3, LUA_TBOOLEAN);
     const bool on = lua_toboolean(L, 3);
-    const uint32_t bit = UINT32_C(1) << index;
+    const uint32_t bit = UINT64_C(1) << index;
     script *owner = &s.scripts[s.current];
     owner->switches = on ? owner->switches | bit : owner->switches & ~bit;
     kj_cheats_set_switch(index, on);
@@ -420,7 +432,7 @@ static void refresh_listening(void) {
     s.listening = 0;
     for (int i = 0; i < s.handler_count; ++i) {
         if (!s.scripts[s.handlers[i].cheat].stopped) {
-            s.listening |= UINT32_C(1) << s.handlers[i].event;
+            s.listening |= UINT64_C(1) << s.handlers[i].event;
         }
     }
 }
@@ -455,7 +467,7 @@ static bool protected_call(int index, lua_CFunction function, void *argument) {
 }
 
 int NitroPort_CheatListens(NitroPortCheatEvent event) {
-    return (int)((s.listening >> event) & 1u);
+    return !NitroPort_CheatsPaused() && ((s.listening >> event) & 1u) != 0;
 }
 
 int NitroPort_CheatEvent(NitroPortCheatEvent event, int *values, int count) {

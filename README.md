@@ -102,6 +102,13 @@ type_hints = on
 | `no_low_hp_beep` | Silences the low-HP alarm. |
 | `set_mode` | Always answers as the "Set" battle style: no offer to switch. |
 
+Those are built in. Everything else is a script on the SD card, and you can
+write your own: shiny odds, Exp. Points for the whole party, level caps, TMs that
+last, random species and more. Copy the ones you want from
+[engine/cheats](engine/cheats) into the same folder and turn them on in the same
+file. The [cheats guide](engine/cheats/README.md) lists the settings and explains
+how to write one.
+
 ## Layout
 
 ```

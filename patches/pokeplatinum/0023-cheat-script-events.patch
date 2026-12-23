@@ -1,0 +1,1207 @@
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 16:11:01 -0500
+Subject: [PATCH] Tell the port's cheat scripts what happens (SDK_PORT_3DS)
+
+Scripts on the SD card may answer when the game picks or makes a wild Pokemon,
+builds a trainer's party, hands out Exp. Points, raises a level, throws a ball,
+uses up an item or gives a Pokemon away. They may change hits, critical hits,
+damage, PP, escapes, obedience, prize money, effort values, friendship, Egg
+cycles, shop prices and whether a step or a cast meets anything. They also hear
+about battles, turns, fainting, steps, maps and blacking out. The engine's nitro_port_cheats.h lists the questions.
+
+With no script listening every answer is the game's own, and nothing here draws
+from the game's random numbers. Link battles, the Battle Frontier and recorded
+battles never ask.
+---
+diff --git a/include/bag.h b/include/bag.h
+index 1526d67a..766f161c 100644
+--- a/include/bag.h
++++ b/include/bag.h
+@@ -73,6 +73,12 @@ void Bag_RegisterItem(Bag *bag, u32 item);
+ BOOL Bag_CanFitItem(Bag *bag, u16 item, u16 count, enum HeapID heapID);
+ BOOL Bag_TryAddItem(Bag *bag, u16 item, u16 count, enum HeapID heapID);
+ BOOL Bag_TryRemoveItem(Bag *bag, u16 item, u16 count, enum HeapID heapID);
++// The same for an item that is used up, which the port's cheats may keep.
++#ifdef SDK_PORT_3DS
++BOOL Bag_UseUpItem(Bag *bag, u16 item, u16 count, BOOL teaching, enum HeapID heapID);
++#else
++#define Bag_UseUpItem(bag, item, count, teaching, heapID) Bag_TryRemoveItem(bag, item, count, heapID)
++#endif
+ BOOL Pocket_TryRemoveItem(BagItem *pocket, u32 pocketSize, u16 item, u16 count, enum HeapID heapID);
+ BOOL Bag_CanRemoveItem(Bag *bag, u16 item, u16 count, enum HeapID heapID);
+ BOOL Bag_HasItemsInPocket(Bag *bag, u32 pocketID);
+diff --git a/include/pokemon.h b/include/pokemon.h
+index a8b72769..11b5930d 100644
+--- a/include/pokemon.h
++++ b/include/pokemon.h
+@@ -551,6 +551,19 @@ u8 BoxPokemon_GetForm(BoxPokemon *boxMon);
+ BoxPokemon *Pokemon_GetBoxPokemon(Pokemon *mon);
+ 
+ BOOL Pokemon_ShouldLevelUp(Pokemon *mon);
++
++#ifdef SDK_PORT_3DS
++/**
++ * @brief Checks if a cheat holds back the level a Pokemon has the Exp. Points for.
++ *
++ * Its Exp. Points then stop just short of that level, which follows from them.
++ *
++ * @param mon
++ * @param partySlot The Pokemon's place in the party, or -1
++ * @return TRUE if the Pokemon must stay at its level, FALSE otherwise
++ */
++BOOL Pokemon_CheatHoldsLevel(Pokemon *mon, int partySlot);
++#endif
+ u16 Pokemon_GetEvolutionTargetSpecies(Party *party, Pokemon *mon, u8 evoClass, u16 evoParam, int *evoTypeResult);
+ u16 Pokemon_GetBaseSpeciesFromPersonalData(const u16 species);
+ u16 Pokemon_GetBaseSpeciesForBattle(const u16 species);
+diff --git a/src/applications/party_menu/callbacks.c b/src/applications/party_menu/callbacks.c
+index 3fe7bf25..c140879b 100644
+--- a/src/applications/party_menu/callbacks.c
++++ b/src/applications/party_menu/callbacks.c
+@@ -649,7 +649,7 @@ enum PartyMenuState PartyMenuCB_HandleSacredAsh(PartyMenuApplication *applicatio
+                 PartyMenu_UpdateSlotPalette(application, prevSlot);
+                 application->sacredAshState = SACREDASH_STATE_CURE_STATUS;
+             } else {
+-                Bag_TryRemoveItem(application->partyMenu->bag, application->partyMenu->usedItemID, 1, HEAP_ID_PARTY_MENU);
++                Bag_UseUpItem(application->partyMenu->bag, application->partyMenu->usedItemID, 1, FALSE, HEAP_ID_PARTY_MENU);
+                 application->partyMenu->menuSelectionResult = PARTY_MENU_EXIT_CODE_DONE;
+                 application->currPartySlot = PARTY_MENU_SLOT_CANCEL;
+                 return PARTY_MENU_STATE_FADE_OUT;
+@@ -1115,7 +1115,7 @@ static void TeachMove(PartyMenuApplication *application, Pokemon *mon, u32 moveS
+ 
+     if (application->partyMenu->usedItemID != ITEM_NONE) {
+         if (Item_IsHMMove(application->partyMenu->learnedMove) == FALSE) {
+-            Bag_TryRemoveItem(application->partyMenu->bag, application->partyMenu->usedItemID, 1, HEAP_ID_PARTY_MENU);
++            Bag_UseUpItem(application->partyMenu->bag, application->partyMenu->usedItemID, 1, TRUE, HEAP_ID_PARTY_MENU);
+         }
+ 
+         Pokemon_UpdateFriendship(mon, FRIENDSHIP_EVENT_LEARN_TMHM, (u16)GetCurrentMapLabel(application));
+@@ -1200,7 +1200,7 @@ int PartyMenu_MoveSelection_HandleInput(PartyMenuApplication *application)
+         if (Party_ApplyItemEffectsToMember(application->partyMenu->party, application->partyMenu->usedItemID, application->currPartySlot, (u8)menuAction, GetCurrentMapLabel(application), HEAP_ID_PARTY_MENU) == TRUE) {
+             Pokemon *mon = Party_GetPokemonBySlotIndex(application->partyMenu->party, application->currPartySlot);
+             BufferUsedItemMessage(application, application->partyMenu->usedItemID, Pokemon_GetValue(mon, MON_DATA_MOVE1 + menuAction, NULL));
+-            Bag_TryRemoveItem(application->partyMenu->bag, application->partyMenu->usedItemID, 1, HEAP_ID_PARTY_MENU);
++            Bag_UseUpItem(application->partyMenu->bag, application->partyMenu->usedItemID, 1, FALSE, HEAP_ID_PARTY_MENU);
+             Sound_PlayEffect(SEQ_SE_DP_KAIFUKU_sseq);
+         } else {
+             MessageLoader_GetString(application->messageLoader, PartyMenu_Text_ItWontHaveAnyEffect, application->tmpString);
+diff --git a/src/applications/party_menu/main.c b/src/applications/party_menu/main.c
+index 00d552ac..e71b71e6 100644
+--- a/src/applications/party_menu/main.c
++++ b/src/applications/party_menu/main.c
+@@ -72,6 +72,10 @@
+ #include "field/field_system.h"
+ 
+ #include "unk_02054884.h"
++
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
+ #endif
+ 
+ FS_EXTERN_OVERLAY(party_menu_form_change);
+@@ -2721,8 +2725,17 @@ static int ApplyItemEffectOnPokemon(PartyMenuApplication *app)
+         return PARTY_MENU_STATE_WAIT_MOVE_LIST_SELECTION;
+     }
+ 
+-    if (Party_CheckItemEffectsOnMember(app->partyMenu->party, app->partyMenu->usedItemID, app->currPartySlot, 0, HEAP_ID_PARTY_MENU) == TRUE) {
+-        Bag_TryRemoveItem(app->partyMenu->bag, app->partyMenu->usedItemID, 1, HEAP_ID_PARTY_MENU);
++    BOOL hasEffect = Party_CheckItemEffectsOnMember(app->partyMenu->party, app->partyMenu->usedItemID, app->currPartySlot, 0, HEAP_ID_PARTY_MENU);
++
++#ifdef SDK_PORT_3DS
++    if (hasEffect == TRUE && Item_Get(itemData, ITEM_PARAM_LEVEL_UP)) {
++        Pokemon *mon = Party_GetPokemonBySlotIndex(app->partyMenu->party, app->currPartySlot);
++        hasEffect = NitroPort_AskLevelUp(app->currPartySlot, Pokemon_GetValue(mon, MON_DATA_SPECIES, NULL), Pokemon_GetValue(mon, MON_DATA_LEVEL, NULL) + 1);
++    }
++#endif
++
++    if (hasEffect == TRUE) {
++        Bag_UseUpItem(app->partyMenu->bag, app->partyMenu->usedItemID, 1, FALSE, HEAP_ID_PARTY_MENU);
+ 
+         if (Item_Get(itemData, ITEM_PARAM_EVOLVE) != FALSE) {
+             Pokemon *mon = Party_GetPokemonBySlotIndex(app->partyMenu->party, app->currPartySlot);
+diff --git a/src/applications/poffin_berry_selection/callbacks.c b/src/applications/poffin_berry_selection/callbacks.c
+index c85f123d..f92232fe 100644
+--- a/src/applications/poffin_berry_selection/callbacks.c
++++ b/src/applications/poffin_berry_selection/callbacks.c
+@@ -126,7 +126,7 @@ static int PoffinBerrySelection_RunBagApp(PoffinBerrySelectionData *data)
+         break;
+     }
+ 
+-    GF_ASSERT(Bag_TryRemoveItem(data->ctx->bag, data->item, 1, data->heapID));
++    GF_ASSERT(Bag_UseUpItem(data->ctx->bag, data->item, 1, FALSE, data->heapID));
+ 
+     return SUB_STATE_LOAD_POFFIN_COOKING_APP;
+ }
+diff --git a/src/bag.c b/src/bag.c
+index ffdfe9e9..03d9303b 100644
+--- a/src/bag.c
++++ b/src/bag.c
+@@ -13,6 +13,10 @@
+ #include "item.h"
+ #include "savedata.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ #define BAG_SLOT_INVALID ((u32)(-1))
+ 
+ #define BAG_MAX_QUANTITY_ITEM 999
+@@ -196,6 +200,13 @@ BOOL Bag_TryRemoveItem(Bag *bag, u16 item, u16 count, enum HeapID heapID)
+     return TRUE;
+ }
+ 
++#ifdef SDK_PORT_3DS
++BOOL Bag_UseUpItem(Bag *bag, u16 item, u16 count, BOOL teaching, enum HeapID heapID)
++{
++    return NitroPort_AskItemKept(item, count, teaching) || Bag_TryRemoveItem(bag, item, count, heapID);
++}
++#endif
++
+ BOOL Pocket_TryRemoveItem(BagItem *pocket, u32 pocketSize, u16 item, u16 count, enum HeapID heapID)
+ {
+     BagItem *slot = Pocket_FindSlotWithItemQuantity(pocket, pocketSize, item, count);
+diff --git a/src/battle/battle_controller_player.c b/src/battle/battle_controller_player.c
+index 17366e7b..00140ea6 100644
+--- a/src/battle/battle_controller_player.c
++++ b/src/battle/battle_controller_player.c
+@@ -45,6 +45,10 @@
+ 
+ #include "res/battle/scripts/sub_seq.naix"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ enum BattleControllerState {
+     STATE_PROCESSING = 0,
+     STATE_BREAK_OUT,
+@@ -220,6 +224,16 @@ void BattleControllerPlayer_CheckMoveHit(BattleSystem *battleSys, BattleContext
+     BattleControllerPlayer_CheckMoveHitOverrides(battleSys, battleCtx, attacker, defender, move);
+ }
+ 
++#ifdef SDK_PORT_3DS
++static int CheatSide(BattleSystem *battleSys, int battler)
++{
++    if (BattleSystem_GetBattlerSide(battleSys, battler)) {
++        return NITRO_PORT_SIDE_FOE;
++    }
++    return battler == BATTLER_PLAYER_2 && (BattleSystem_GetBattleType(battleSys) & BATTLE_TYPE_AI) ? NITRO_PORT_SIDE_ALLY : NITRO_PORT_SIDE_PLAYER;
++}
++#endif
++
+ static void BattleControllerPlayer_InitBattleMons(BattleSystem *battleSys, BattleContext *battleCtx)
+ {
+     int maxBattlers = BattleSystem_GetMaxBattlers(battleSys);
+@@ -229,6 +243,11 @@ static void BattleControllerPlayer_InitBattleMons(BattleSystem *battleSys, Battl
+ 
+     battleCtx->hpTemp = battleCtx->battleMons[BATTLER_THEM].curHP;
+     battleCtx->command = BATTLE_CONTROL_START_ENCOUNTER;
++#ifdef SDK_PORT_3DS
++    u32 battleType = BattleSystem_GetBattleType(battleSys);
++    BOOL wild = !(battleType & BATTLE_TYPE_TRAINER);
++    NitroPort_TellBattleStart(wild, wild ? 0 : Battler_GetTrainerID(battleSys, BATTLER_THEM), battleType & BATTLE_TYPE_DOUBLES);
++#endif
+ }
+ 
+ static void BattleControllerPlayer_StartEncounter(BattleSystem *battleSys, BattleContext *battleCtx)
+@@ -281,6 +300,9 @@ static void BattleControllerPlayer_InitCommandSelection(BattleSystem *battleSys,
+     BattleSystem_LoadFightOverlay(battleSys, TRUE);
+ 
+     battleCtx->command = BATTLE_CONTROL_COMMAND_SELECTION_INPUT;
++#ifdef SDK_PORT_3DS
++    NitroPort_TellTurnStart(battleCtx->totalTurns + 1);
++#endif
+ }
+ 
+ enum CommandSelectionState {
+@@ -1958,7 +1980,7 @@ static void BattleControllerPlayer_ItemCommand(BattleSystem *battleSys, BattleCo
+             nextSeq = subscript_throw_pokeball;
+             if ((BattleSystem_GetBattleType(battleSys) & BATTLE_TYPE_TRAINER) == FALSE
+                 && (BattleSystem_GetBattleType(battleSys) & BATTLE_TYPE_CATCH_TUTORIAL) == FALSE) {
+-                Bag_TryRemoveItem(BattleSystem_GetBag(battleSys), used->item, 1, HEAP_ID_BATTLE);
++                Bag_UseUpItem(BattleSystem_GetBag(battleSys), used->item, 1, FALSE, HEAP_ID_BATTLE);
+                 Bag_SetLastBattleItemUsed(BattleSystem_GetBagCursor(battleSys), used->item, used->category);
+             }
+ 
+@@ -2148,6 +2170,9 @@ static int BattleControllerPlayer_CheckObedience(BattleSystem *battleSys, Battle
+         maxLevel = 70;
+     }
+ 
++#ifdef SDK_PORT_3DS
++    maxLevel = NitroPort_AskObeyLimit(ATTACKING_MON.level, maxLevel);
++#endif
+     if (ATTACKING_MON.level <= maxLevel) {
+         return OBEY_CHECK_SUCCESS;
+     }
+@@ -2274,6 +2299,9 @@ static BOOL BattleControllerPlayer_DecrementPP(BattleSystem *battleSys, BattleCo
+         ATTACKER_TURN_FLAGS.ppDecremented = 1;
+ 
+         if (ATTACKING_MON.ppCur[moveSlot] && moveSlot < LEARNED_MOVES_MAX) {
++#ifdef SDK_PORT_3DS
++            ppCost = NitroPort_AskPpSpend(CheatSide(battleSys, battleCtx->attacker), battleCtx->moveTemp, ppCost);
++#endif
+             if (ATTACKING_MON.ppCur[moveSlot] > ppCost) {
+                 ATTACKING_MON.ppCur[moveSlot] -= ppCost;
+             } else {
+@@ -2973,6 +3001,9 @@ static int BattleControllerPlayer_CheckMoveHitAccuracy(BattleSystem *battleSys,
+         hitRate = hitRate * 10 / 6;
+     }
+ 
++#ifdef SDK_PORT_3DS
++    hitRate = NitroPort_AskAccuracy(CheatSide(battleSys, attacker), CheatSide(battleSys, defender), move, hitRate);
++#endif
+     if ((BattleSystem_RandNext(battleSys) % 100) + 1 > hitRate) {
+         battleCtx->moveStatusFlags |= MOVE_STATUS_MISSED;
+     }
+@@ -3344,6 +3375,12 @@ static void BattleControllerPlayer_UpdateHP(BattleSystem *battleSys, BattleConte
+         battleCtx->damage = DEFENDING_MON.maxHP * -1;
+     }
+ 
++#ifdef SDK_PORT_3DS
++    if (battleCtx->damage < 0) {
++        battleCtx->damage = -NitroPort_AskDamage(CheatSide(battleSys, battleCtx->attacker), CheatSide(battleSys, battleCtx->defender), battleCtx->moveCur, DEFENDING_MON.species, DEFENDING_MON.curHP, battleCtx->criticalMul > 1, -battleCtx->damage);
++    }
++#endif
++
+     if (battleCtx->damage) {
+         int itemEffect = Battler_HeldItemEffect(battleCtx, battleCtx->defender);
+         int itemPower = Battler_HeldItemPower(battleCtx, battleCtx->defender, 0);
+diff --git a/src/battle/battle_lib.c b/src/battle/battle_lib.c
+index f1addf3e..1d0bb098 100644
+--- a/src/battle/battle_lib.c
++++ b/src/battle/battle_lib.c
+@@ -47,6 +47,10 @@
+ #include "res/battle/scripts/sub_seq.naix"
+ #include "res/text/bank/battle_strings.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ #define TRMSG_ACTIVE_BATTLER_HALF_HP_FLAG 2
+ #define TRMSG_LAST_BATTLER_FLAG           3
+ #define TRMSG_LAST_BATTLER_HALF_HP_FLAG   4
+@@ -3298,6 +3302,12 @@ BOOL Battler_CanEscape(BattleSystem *battleSys, BattleContext *battleCtx, int ba
+         battleCtx->runAttempts++;
+     }
+ 
++#ifdef SDK_PORT_3DS
++    if (!BattleSystem_GetBattlerSide(battleSys, battler)) {
++        result = NitroPort_AskEscape(result);
++    }
++#endif
++
+     return result;
+ }
+ 
+@@ -7139,6 +7149,11 @@ int BattleSystem_CalcCriticalMulti(BattleSystem *battleSys, BattleContext *battl
+         criticalMul = 2;
+     }
+ 
++#ifdef SDK_PORT_3DS
++    // A partner of the player's side counts as the player here.
++    criticalMul = NitroPort_AskCritical(BattleSystem_GetBattlerSide(battleSys, attacker) ? NITRO_PORT_SIDE_FOE : NITRO_PORT_SIDE_PLAYER, BattleSystem_GetBattlerSide(battleSys, defender) ? NITRO_PORT_SIDE_FOE : NITRO_PORT_SIDE_PLAYER, battleCtx->moveCur, criticalMul == 2) ? 2 : 1;
++#endif
++
+     if (criticalMul == 2 && Battler_Ability(battleCtx, attacker) == ABILITY_SNIPER) {
+         criticalMul = 3;
+     }
+diff --git a/src/battle/battle_main.c b/src/battle/battle_main.c
+index 893dfffd..86cdb849 100644
+--- a/src/battle/battle_main.c
++++ b/src/battle/battle_main.c
+@@ -189,6 +189,10 @@ BOOL Battle_Main(ApplicationManager *appMan, int *state)
+ 
+     switch (*state) {
+     case BATTLE_STATE_CREATE_HEAP:
++#ifdef SDK_PORT_3DS
++        // These play out the same on both sides or every time.
++        NitroPort_CheatPause((dto->battleType & (BATTLE_TYPE_LINK | BATTLE_TYPE_FRONTIER)) || (dto->battleStatusMask & BATTLE_STATUS_RECORDING));
++#endif
+         Heap_Create(HEAP_ID_APPLICATION, HEAP_ID_BATTLE, 0xB0000);
+ 
+         if (dto->battleType & BATTLE_TYPE_LINK && (dto->battleStatusMask & BATTLE_STATUS_RECORDING) == FALSE) {
+@@ -254,6 +258,9 @@ BOOL Battle_Main(ApplicationManager *appMan, int *state)
+     case BATTLE_STATE_MAIN:
+         if (BattleMain_ExecuteBattlerCommands(appMan) == TRUE) {
+             BattleMain_CopyBattleSysToDTOAndFree(appMan);
++#ifdef SDK_PORT_3DS
++            NitroPort_CheatPause(FALSE);
++#endif
+             *state = BATTLE_STATE_HANDLE_BATTLE_RESULT;
+         }
+         break;
+diff --git a/src/battle/battle_script.c b/src/battle/battle_script.c
+index ac895a2d..3e8eeafa 100644
+--- a/src/battle/battle_script.c
++++ b/src/battle/battle_script.c
+@@ -76,6 +76,10 @@
+ #include "res/battle/scripts/sub_seq.naix"
+ #include "res/text/bank/battle_strings.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ typedef BOOL (*BtlCmd)(BattleSystem *, BattleContext *);
+ 
+ typedef struct BattleMessageParams {
+@@ -1772,6 +1776,14 @@ static BOOL BtlCmd_TryFaintMon(BattleSystem *battleSys, BattleContext *battleCtx
+         battleCtx->totalFainted[battler]++;
+ 
+         BattleScript_UpdateFriendship(battleSys, battleCtx, battler);
++
++#ifdef SDK_PORT_3DS
++        int side = BattleSystem_GetBattlerSide(battleSys, battler) == BATTLER_US ? NITRO_PORT_SIDE_PLAYER : NITRO_PORT_SIDE_FOE;
++        if (battler == BATTLER_PLAYER_2 && (BattleSystem_GetBattleType(battleSys) & BATTLE_TYPE_AI)) {
++            side = NITRO_PORT_SIDE_ALLY;
++        }
++        NitroPort_TellFainted(side, battleCtx->selectedPartySlot[battler], battleCtx->battleMons[battler].species);
++#endif
+     }
+ 
+     return FALSE;
+@@ -2312,8 +2324,18 @@ enum GetExpTaskDataIndex {
+  * @param battleCtx
+  * @return FALSE
+  */
++#ifdef SDK_PORT_3DS
++// Whether cheats are asked about the whole party's Exp. Points. Fixed for each
++// payout, so a script that fails halfway doesn't change who the task looks at.
++static BOOL sAskCheatsForExp;
++#endif
++
+ static BOOL BtlCmd_StartGetExpTask(BattleSystem *battleSys, BattleContext *battleCtx)
+ {
++#ifdef SDK_PORT_3DS
++    sAskCheatsForExp = NitroPort_CheatListens(NITRO_PORT_EVENT_EXP);
++#endif
++
+     BattleScript_Iter(battleCtx, 1);
+ 
+     battleCtx->taskData = Heap_Alloc(HEAP_ID_BATTLE, sizeof(BattleScriptTaskData));
+@@ -3714,9 +3736,15 @@ static BOOL BtlCmd_PayPrizeMoney(BattleSystem *battleSys, BattleContext *battleC
+             money += BattleScript_CalcPrizeMoney(battleSys, battleCtx, BATTLER_ENEMY_2);
+         }
+ 
++#ifdef SDK_PORT_3DS
++        money = NitroPort_AskPrizeMoney(TRUE, money);
++#endif
+         TrainerInfo_GiveMoney(BattleSystem_GetTrainerInfo(battleSys, BATTLER_US), money);
+     } else {
+         money = BattleSystem_CalcMoneyPenalty(battleSys->parties[BATTLER_US], battleSys->trainerInfo[BATTLER_US]);
++#ifdef SDK_PORT_3DS
++        money = NitroPort_AskPrizeMoney(FALSE, money);
++#endif
+         TrainerInfo_TakeMoney(BattleSystem_GetTrainerInfo(battleSys, BATTLER_US), money);
+     }
+ 
+@@ -9675,6 +9703,38 @@ typedef struct PokemonStats {
+     int stat[STAT_MAX];
+ } PokemonStats;
+ 
++#ifdef SDK_PORT_3DS
++/**
++ * @brief Ask cheats how many Exp. Points a party member gets.
++ *
++ * @param data
++ * @param mon
++ * @param slot       The Pokemon's place in the party.
++ * @param itemEffect Its held item's effect.
++ * @param fought     Whether it took part.
++ * @param amount     What the game would give it.
++ * @return The amount to give.
++ */
++static u32 BattleScript_AskCheatsForExp(BattleScriptTaskData *data, Pokemon *mon, int slot, int itemEffect, BOOL fought, u32 amount)
++{
++    const BattleMon *fainted = &data->battleCtx->battleMons[data->battleCtx->faintedMon];
++    // What it would get for winning alone.
++    u32 full = SpeciesData_GetSpeciesValue(fainted->species, SPECIES_DATA_BASE_EXP_REWARD) * fainted->level / 7;
++
++    if (itemEffect == HOLD_EFFECT_EXP_UP) {
++        full = full * 150 / 100;
++    }
++    if (BattleSystem_GetBattleType(data->battleSys) & BATTLE_TYPE_TRAINER) {
++        full = full * 150 / 100;
++    }
++    if (BattleSystem_PokemonIsOT(data->battleSys, mon) == FALSE) {
++        full = full * (Pokemon_GetValue(mon, MON_DATA_LANGUAGE, NULL) != gGameLanguage ? 170 : 150) / 100;
++    }
++
++    return NitroPort_AskExp(slot, Pokemon_GetValue(mon, MON_DATA_LEVEL, NULL), fought, full, amount);
++}
++#endif
++
+ /**
+  * @brief System task-state machine for controlling the UX flow for a battler
+  * gaining Exp. Points.
+@@ -9709,6 +9769,11 @@ static void BattleScript_GetExpTask(SysTask *task, void *inData)
+         if (itemEffect == HOLD_EFFECT_EXP_SHARE || (data->battleCtx->sideGetExpMask[battler] & FlagIndex(slot))) {
+             break;
+         }
++#ifdef SDK_PORT_3DS
++        if (sAskCheatsForExp && !Pokemon_GetValue(mon, MON_DATA_IS_EGG, NULL)) {
++            break;
++        }
++#endif
+     }
+ 
+     if (slot == BattleSystem_GetPartyCount(data->battleSys, expBattler)) {
+@@ -9764,6 +9829,16 @@ static void BattleScript_GetExpTask(SysTask *task, void *inData)
+                 msg.id = BattleStrings_Text_PokemonGainedABoostedExpPoints; // "{0} gained a boosted {1} Exp. Points!"
+             }
+ 
++#ifdef SDK_PORT_3DS
++            BOOL fought = (data->battleCtx->sideGetExpMask[battler] & FlagIndex(slot)) != 0;
++            totalExp = BattleScript_AskCheatsForExp(data, mon, slot, itemEffect, fought, totalExp);
++            if (totalExp == 0 && !fought && itemEffect != HOLD_EFFECT_EXP_SHARE) {
++                // Left out as in the original: no effort values either.
++                data->seqNum = SEQ_GET_EXP_CHECK_DONE;
++                break;
++            }
++#endif
++
+             u32 newExp = Pokemon_GetValue(mon, MON_DATA_EXPERIENCE, NULL);
+             data->tmpData[GET_EXP_NEW_EXP] = newExp - Pokemon_GetCurrentLevelBaseExp(mon);
+             newExp += totalExp;
+@@ -9822,6 +9897,15 @@ static void BattleScript_GetExpTask(SysTask *task, void *inData)
+         break;
+ 
+     case SEQ_GET_EXP_CHECK_LEVEL_UP:
++#ifdef SDK_PORT_3DS
++        if (Pokemon_CheatHoldsLevel(mon, slot)) {
++            if (data->battleCtx->selectedPartySlot[expBattler] == slot) {
++                data->battleCtx->battleMons[expBattler].exp = Pokemon_GetValue(mon, MON_DATA_EXPERIENCE, NULL);
++            }
++            data->seqNum = SEQ_GET_EXP_CHECK_DONE;
++            break;
++        }
++#endif
+         if (Pokemon_ShouldLevelUp(mon)) {
+             // Only play the special level-up animation for an active battler
+             if (data->battleCtx->selectedPartySlot[expBattler] == slot) {
+@@ -10290,6 +10374,10 @@ static void BattleScript_CalcEffortValues(Party *party, int slot, int species, i
+             tmp *= 2;
+         }
+ 
++#ifdef SDK_PORT_3DS
++        tmp = NitroPort_AskEvGain(slot, stat, tmp);
++#endif
++
+         // Don't let the sum of all EVs exceed the sum max
+         if (sumEVs + tmp > MAX_EVS_ALL_STATS) {
+             tmp -= sumEVs + tmp - MAX_EVS_ALL_STATS;
+@@ -10433,6 +10521,12 @@ static void BattleScript_CatchMonTask(SysTask *task, void *inData)
+         if (--data->tmpData[CATCH_MON_DELAY] == 0) {
+             BattleController_EmitOpenCaptureBall(data->battleSys, battler, data->ball);
+             data->tmpData[CATCH_MON_TOTAL_SHAKES] = BattleScript_CalcCatchShakes(data->battleSys, data->battleCtx);
++#ifdef SDK_PORT_3DS
++            if (!(BattleSystem_GetBattleType(data->battleSys) & BATTLE_TYPE_ALWAYS_CATCH)) {
++                mon = BattleSystem_GetPartyPokemon(data->battleSys, battler, data->battleCtx->selectedPartySlot[battler]);
++                data->tmpData[CATCH_MON_TOTAL_SHAKES] = NitroPort_AskShakes(data->battleCtx->msgItemTemp, Pokemon_GetValue(mon, MON_DATA_SPECIES, NULL), Pokemon_IsShiny(mon), data->tmpData[CATCH_MON_TOTAL_SHAKES]);
++            }
++#endif
+ 
+             if (data->tmpData[CATCH_MON_TOTAL_SHAKES] < BALL_3_SHAKES_SUCCESS) {
+                 data->tmpData[CATCH_MON_REMAINING_SHAKES] = data->tmpData[CATCH_MON_TOTAL_SHAKES];
+@@ -10627,6 +10721,17 @@ static void BattleScript_CatchMonTask(SysTask *task, void *inData)
+         }
+         break;
+     case SEQ_CATCH_MON_PRINT_YES_NO_GIVE_NICKNAME:
++#ifdef SDK_PORT_3DS
++        mon = BattleSystem_GetPartyPokemon(data->battleSys, battler, data->battleCtx->selectedPartySlot[battler]);
++        if (NitroPort_AskNicknameRequired(Pokemon_GetValue(mon, MON_DATA_SPECIES, NULL))) {
++            // As if the player had answered yes.
++            sub_02015738(BattleSystem_GetPaletteAnimator(data->battleSys), 1);
++            PaletteData_StartFade(paletteData, PLTTBUF_MAIN_BG_F | PLTTBUF_SUB_BG_F | PLTTBUF_MAIN_OBJ_F | PLTTBUF_SUB_OBJ_F, 0xFFFF, 1, 0, 16, 0);
++            PokemonSpriteManager_StartFadeAll(monSpriteMan, 0, 16, 0, 0);
++            data->seqNum = SEQ_CATCH_MON_START_NAMING_SCREEN;
++            break;
++        }
++#endif
+         int v15 = battler | (data->battleCtx->selectedPartySlot[battler]);
+         BattleController_EmitShowYesNoMenu(data->battleSys, data->battleCtx, 0, BattleStrings_Text_GiveANicknameToTheCaughtPokemonYesNo, 5, NULL, v15);
+         data->seqNum++;
+diff --git a/src/battle_sub_menus/battle_bag.c b/src/battle_sub_menus/battle_bag.c
+index cbfc3100..0fd2fc19 100644
+--- a/src/battle_sub_menus/battle_bag.c
++++ b/src/battle_sub_menus/battle_bag.c
+@@ -41,6 +41,10 @@
+ #include "res/text/bank/battle_bag.h"
+ #include "res/text/bank/common_strings.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ #define TASK_STATE_INITIALIZE               0
+ #define TASK_STATE_MENU_SCREEN              1
+ #define TASK_STATE_POCKET_MENU_SCREEN       2
+@@ -403,10 +407,44 @@ static u8 BattleBagTask_UseItemScreen(BattleBag *battleBag)
+     return TASK_STATE_USE_ITEM_SCREEN;
+ }
+ 
++#ifdef SDK_PORT_3DS
++static BOOL CheatsRefuseItem(BattleBag *battleBag)
++{
++    BattleSystem *battleSys = battleBag->context->battleSys;
++    u16 item = battleBag->context->selectedBattleBagItem;
++
++    if (battleBag->currentBattlePocket != ITEM_BATTLE_CATEGORY_POKE_BALLS) {
++        return NitroPort_AskItemRefused(item);
++    }
++    if (BattleSystem_GetBattleType(battleSys) & (BATTLE_TYPE_TRAINER | BATTLE_TYPE_ALWAYS_CATCH)) {
++        return FALSE;
++    }
++
++    // The ball goes to the one still standing.
++    BattleContext *battleCtx = BattleSystem_GetBattleContext(battleSys);
++    int foe = BATTLER_ENEMY_1;
++    if ((BattleSystem_GetBattleType(battleSys) & BATTLE_TYPE_DOUBLES) && BattleMon_Get(battleCtx, foe, BATTLEMON_CUR_HP, NULL) == 0) {
++        foe = BATTLER_ENEMY_2;
++    }
++    Pokemon *mon = BattleSystem_GetPartyPokemon(battleSys, foe, BattleContext_Get(battleSys, battleCtx, BATTLECTX_SELECTED_PARTY_SLOT, foe));
++
++    return NitroPort_AskBallRefused(item, Pokemon_GetValue(mon, MON_DATA_SPECIES, NULL), Pokemon_IsShiny(mon));
++}
++#endif
++
+ static u8 TryUseItem(BattleBag *battleBag)
+ {
+     BattleBagContext *context = battleBag->context;
+ 
++#ifdef SDK_PORT_3DS
++    if (CheatsRefuseItem(battleBag)) {
++        MessageLoader_GetString(battleBag->messageLoader, BattleBag_Text_ItemHasNoUse, battleBag->string);
++        BattleBagText_DisplayMessage(battleBag);
++        battleBag->queuedState = TASK_STATE_CLEAR_ERROR_MESSAGE;
++        return TASK_STATE_AWAITING_TEXT_FINISH;
++    }
++#endif
++
+     if (battleBag->currentBattlePocket == ITEM_BATTLE_CATEGORY_BATTLE_ITEMS) {
+         int partySlot = BattleBagTask_GetSelectedPartySlot(battleBag);
+         u32 itemBattleUse = Item_LoadParam(context->selectedBattleBagItem, ITEM_PARAM_BATTLE_USE_CATEGORY, context->heapID);
+@@ -817,6 +855,6 @@ int BattleBagTask_GetSelectedPartySlot(BattleBag *battleBag)
+ 
+ static void UseBagItem(BattleSystem *battleSys, u16 item, u16 category, enum HeapID heapID)
+ {
+-    Bag_TryRemoveItem(BattleSystem_GetBag(battleSys), item, 1, heapID);
++    Bag_UseUpItem(BattleSystem_GetBag(battleSys), item, 1, FALSE, heapID);
+     Bag_SetLastBattleItemUsed(BattleSystem_GetBagCursor(battleSys), item, category);
+ }
+diff --git a/src/battle_sub_menus/battle_party.c b/src/battle_sub_menus/battle_party.c
+index 13d2b2e3..187f8bbd 100644
+--- a/src/battle_sub_menus/battle_party.c
++++ b/src/battle_sub_menus/battle_party.c
+@@ -1751,7 +1751,7 @@ static void ClearMoveContestStats(BattleParty *battleParty)
+ static void UseBagItem(BattleSystem *battleSys, u16 item, u16 category, enum HeapID heapID)
+ {
+     if (item != ITEM_BLUE_FLUTE && item != ITEM_RED_FLUTE && item != ITEM_YELLOW_FLUTE) {
+-        Bag_TryRemoveItem(BattleSystem_GetBag(battleSys), item, 1, heapID);
++        Bag_UseUpItem(BattleSystem_GetBag(battleSys), item, 1, FALSE, heapID);
+     }
+ 
+     Bag_SetLastBattleItemUsed(BattleSystem_GetBagCursor(battleSys), item, category);
+diff --git a/src/encounter.c b/src/encounter.c
+index 3379c2f4..77162e9c 100644
+--- a/src/encounter.c
++++ b/src/encounter.c
+@@ -50,6 +50,10 @@
+ #include "unk_020528D0.h"
+ #include "vars_flags.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ typedef struct Encounter {
+     int *resultMaskPtr;
+     int introEffectID;
+@@ -361,6 +365,16 @@ void Encounter_StartVsWild(FieldSystem *fieldSystem, FieldTask *task, FieldBattl
+     }
+ }
+ 
++#ifdef SDK_PORT_3DS
++static void TellCheatsAboutWildBattle(const FieldBattleDTO *dto)
++{
++    Pokemon *mon = Party_GetPokemonBySlotIndex(dto->parties[BATTLER_ENEMY_1], 0);
++
++    NitroPort_TellWildBattle(dto->mapLabelTextID, Pokemon_GetValue(mon, MON_DATA_SPECIES, NULL),
++        Pokemon_GetValue(mon, MON_DATA_LEVEL, NULL), Pokemon_IsShiny(mon), TRUE);
++}
++#endif
++
+ static BOOL FieldTask_WildEncounter(FieldTask *task)
+ {
+     FieldSystem *fieldSystem = FieldTask_GetFieldSystem(task);
+@@ -370,6 +384,9 @@ static BOOL FieldTask_WildEncounter(FieldTask *task)
+     case 0:
+         MapObjectMan_PauseAllMovement(fieldSystem->mapObjMan);
+         GameRecords_IncrementRecordValue(SaveData_GetGameRecords(fieldSystem->saveData), RECORD_WILD_BATTLES_FOUGHT);
++#ifdef SDK_PORT_3DS
++        TellCheatsAboutWildBattle(encounter->dto);
++#endif
+         FieldTransition_StartEncounterEffect(task, encounter->introEffectID, encounter->battleBGM);
+         encounter->state++;
+         break;
+@@ -455,6 +472,9 @@ static BOOL FieldTask_SafariEncounter(FieldTask *task)
+     case 0:
+         MapObjectMan_PauseAllMovement(fieldSystem->mapObjMan);
+         GameRecords_IncrementRecordValue(SaveData_GetGameRecords(fieldSystem->saveData), RECORD_WILD_BATTLES_FOUGHT);
++#ifdef SDK_PORT_3DS
++        TellCheatsAboutWildBattle(encounter->dto);
++#endif
+         FieldTransition_StartEncounterEffect(task, encounter->introEffectID, encounter->battleBGM);
+         (*state)++;
+         break;
+diff --git a/src/field_battle_data_transfer.c b/src/field_battle_data_transfer.c
+index 20cc4470..003191b2 100644
+--- a/src/field_battle_data_transfer.c
++++ b/src/field_battle_data_transfer.c
+@@ -63,6 +63,10 @@
+ #include "wifi_history_save_data.h"
+ #endif
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ static int CalcTerrain(const FieldSystem *fieldSystem, enum BattleBackground background);
+ static void SetBackgroundAndTerrain(FieldBattleDTO *dto, const FieldSystem *fieldSystem);
+ 
+@@ -431,6 +435,12 @@ void FieldBattleDTO_UpdateFieldSystem(const FieldBattleDTO *dto, FieldSystem *fi
+     Pokedex_Copy(dto->pokedex, pokedex);
+ 
+     *fieldSysSafariBalls = dto->countSafariBalls;
++
++#ifdef SDK_PORT_3DS
++    if (!(dto->battleType & (BATTLE_TYPE_LINK | BATTLE_TYPE_FRONTIER))) {
++        NitroPort_TellBattleEnd(dto->resultMask, !(dto->battleType & BATTLE_TYPE_TRAINER));
++    }
++#endif
+ }
+ 
+ void FieldBattleDTO_UpdatePokedex(const FieldBattleDTO *dto, FieldSystem *fieldSystem)
+diff --git a/src/field_map_change.c b/src/field_map_change.c
+index f6923e9a..b22dc653 100644
+--- a/src/field_map_change.c
++++ b/src/field_map_change.c
+@@ -74,6 +74,10 @@
+ 
+ #include "res/text/bank/pokemon_center_2f_common.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ FS_EXTERN_OVERLAY(underground);
+ 
+ typedef struct MapChangeData {
+@@ -300,6 +304,10 @@ void FieldMapChange_UpdateGameData(FieldSystem *fieldSystem, BOOL noWarp)
+ 
+     fieldSystem->wildBattleMetadata.encounterAttempts = 0;
+     fieldSystem->wildBattleMetadata.wildMonDefeated = 0;
++
++#ifdef SDK_PORT_3DS
++    NitroPort_TellMapEnter(mapHeaderID, MapHeader_GetMapLabelTextID(mapHeaderID));
++#endif
+ }
+ 
+ void FieldMapChange_UpdateGameDataDistortionWorld(FieldSystem *fieldSystem, BOOL param1)
+@@ -336,6 +344,10 @@ void FieldMapChange_UpdateGameDataDistortionWorld(FieldSystem *fieldSystem, BOOL
+ 
+     fieldSystem->wildBattleMetadata.encounterAttempts = 0;
+     fieldSystem->wildBattleMetadata.wildMonDefeated = 0;
++
++#ifdef SDK_PORT_3DS
++    NitroPort_TellMapEnter(mapHeaderID, MapHeader_GetMapLabelTextID(mapHeaderID));
++#endif
+ }
+ 
+ static void FieldMapChange_CreateObjects(FieldSystem *fieldSystem)
+diff --git a/src/item_use_functions.c b/src/item_use_functions.c
+index 32dea19b..c59d2266 100644
+--- a/src/item_use_functions.c
++++ b/src/item_use_functions.c
+@@ -733,7 +733,7 @@ static void UseHoneyFromMenu(ItemMenuUseContext *usageContext, const ItemUseCont
+     menu->taskData = v2;
+     menu->state = START_MENU_STATE_NEW_TASK;
+ 
+-    Bag_TryRemoveItem(SaveData_GetBag(fieldSystem->saveData), usageContext->item, 1, HEAP_ID_FIELD2);
++    Bag_UseUpItem(SaveData_GetBag(fieldSystem->saveData), usageContext->item, 1, FALSE, HEAP_ID_FIELD2);
+ }
+ 
+ static void UseVsSeekerFromMenu(ItemMenuUseContext *usageContext, const ItemUseContext *additionalContext)
+@@ -935,7 +935,7 @@ static void UseEscapeRopeFromMenu(ItemMenuUseContext *usageContext, const ItemUs
+     menu->taskData = NULL;
+     menu->state = START_MENU_STATE_NEW_TASK;
+ 
+-    Bag_TryRemoveItem(SaveData_GetBag(fieldSystem->saveData), usageContext->item, 1, HEAP_ID_FIELD2);
++    Bag_UseUpItem(SaveData_GetBag(fieldSystem->saveData), usageContext->item, 1, FALSE, HEAP_ID_FIELD2);
+ }
+ 
+ static enum ItemUseCheckResult CanUseEscapeRope(const ItemUseContext *usageContext)
+diff --git a/src/overlay005/daycare.c b/src/overlay005/daycare.c
+index 9a4c97a0..9952892b 100644
+--- a/src/overlay005/daycare.c
++++ b/src/overlay005/daycare.c
+@@ -35,6 +35,10 @@
+ 
+ #include "res/pokemon/species_egg_moves.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ typedef struct {
+     int fatherMoves[LEARNED_MOVES_MAX];
+     int sharedMoves[LEARNED_MOVES_MAX];
+@@ -151,6 +155,11 @@ static void ov5_021E63E0(Pokemon *param0)
+     u16 v4;
+ 
+     for (v0 = 0; v0 < 100; v0++) {
++#ifdef SDK_PORT_3DS
++        if (Pokemon_CheatHoldsLevel(param0, -1)) {
++            break;
++        }
++#endif
+         if (Pokemon_ShouldLevelUp(param0)) {
+             v1 = 0;
+ 
+@@ -948,7 +957,11 @@ BOOL Daycare_Update(Daycare *daycare, Party *party, FieldSystem *fieldSystem)
+     steps = Daycare_GetStepCounter(daycare);
+     Daycare_SetStepCounter(daycare, ++steps);
+ 
+-    if (steps == Daycare_GetEggCycleLength(fieldSystem)) {
++    BOOL cycleDone = steps == Daycare_GetEggCycleLength(fieldSystem);
++#ifdef SDK_PORT_3DS
++    cycleDone = NitroPort_AskEggCycleDone(steps, Daycare_GetEggCycleLength(fieldSystem));
++#endif
++    if (cycleDone) {
+         Daycare_SetStepCounter(daycare, 0);
+         toSubtract = Party_GetEggCyclesToSubtract(party);
+ 
+diff --git a/src/overlay005/field_control.c b/src/overlay005/field_control.c
+index bc462f9d..debe5355 100644
+--- a/src/overlay005/field_control.c
++++ b/src/overlay005/field_control.c
+@@ -70,6 +70,10 @@
+ #include "vars_flags.h"
+ #include "wireless_manager.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ static BOOL Field_CheckMapTransition(FieldSystem *fieldSystem, const FieldInput *input);
+ static u16 Field_TileBehaviorToScript(FieldSystem *fieldSystem, u8 behavior);
+ static BOOL Field_CheckWildEncounter(FieldSystem *fieldSystem);
+@@ -764,6 +768,9 @@ static BOOL Field_ProcessStep(FieldSystem *fieldSystem)
+         return FALSE;
+     }
+ 
++#ifdef SDK_PORT_3DS
++    NitroPort_TellStep(fieldSystem->location->mapHeaderID, playerX, playerZ);
++#endif
+     FieldSystem_SendPoketchEvent(fieldSystem, POKETCH_EVENT_PEDOMETER, 1);
+ 
+     if (Field_UpdatePoison(fieldSystem) == TRUE) {
+diff --git a/src/overlay006/repel_step_update.c b/src/overlay006/repel_step_update.c
+index aa08859a..69a78bbf 100644
+--- a/src/overlay006/repel_step_update.c
++++ b/src/overlay006/repel_step_update.c
+@@ -9,6 +9,10 @@
+ #include "script_manager.h"
+ #include "special_encounter.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ BOOL Repel_UpdateSteps(SaveData *saveData, FieldSystem *fieldSystem)
+ {
+     u8 *repelSteps = SpecialEncounter_GetRepelSteps(SaveData_GetSpecialEncounters(saveData));
+@@ -17,6 +21,9 @@ BOOL Repel_UpdateSteps(SaveData *saveData, FieldSystem *fieldSystem)
+         (*repelSteps)--;
+ 
+         if (*repelSteps == 0) {
++#ifdef SDK_PORT_3DS
++            NitroPort_TellRepelEnd();
++#endif
+             ScriptManager_Set(fieldSystem, SCRIPT_ID(COMMON_SCRIPTS, 32), NULL);
+             return TRUE;
+         }
+diff --git a/src/overlay006/wild_encounters.c b/src/overlay006/wild_encounters.c
+index ebfbabce..a55db579 100644
+--- a/src/overlay006/wild_encounters.c
++++ b/src/overlay006/wild_encounters.c
+@@ -56,6 +56,10 @@
+ #include "unk_020559DC.h"
+ #include "vars_flags.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ typedef struct RadarEncounterData {
+     int shakeType;
+     BOOL preserveChain;
+@@ -258,7 +262,13 @@ BOOL WildEncounters_TryWildEncounter(FieldSystem *fieldSystem)
+ 
+     InitEncounterFieldParams(fieldSystem, firstPartyMon, encounterData, &encounterFieldParams);
+ 
+-    if (!SpecialEncounter_RepelStepsEmpty(SaveData_GetSpecialEncounters(fieldSystem->saveData))) {
++    BOOL repelActive = !SpecialEncounter_RepelStepsEmpty(SaveData_GetSpecialEncounters(fieldSystem->saveData));
++
++#ifdef SDK_PORT_3DS
++    repelActive = NitroPort_AskRepel(repelActive);
++#endif
++
++    if (repelActive) {
+         Pokemon *firstLiveMon = Party_FindFirstEligibleBattler(party);
+         encounterFieldParams.repelActive = TRUE;
+         encounterFieldParams.firstBattlerLevel = Pokemon_GetValue(firstLiveMon, MON_DATA_LEVEL, NULL);
+@@ -274,6 +284,9 @@ BOOL WildEncounters_TryWildEncounter(FieldSystem *fieldSystem)
+     } else {
+         gettingEncounter = FALSE;
+     }
++#ifdef SDK_PORT_3DS
++    gettingEncounter = NitroPort_AskEncounter(encounterType, encounterRate, gettingEncounter);
++#endif
+ 
+     memset(&radarData, 0, sizeof(RadarEncounterData));
+ 
+@@ -393,7 +406,11 @@ BOOL WildEncounters_TryFishingEncounter(FieldSystem *fieldSystem, enum Encounter
+     InitEncounterFieldParams(fieldSystem, firstPartyMon, NULL, &encounterFieldParams);
+     encounterRate = ModifyEncounterRateWithFieldParams(TRUE, encounterRate, &encounterFieldParams, FieldOverworldState_GetWeather(SaveData_GetFieldOverworldState(fieldSystem->saveData)), firstPartyMon);
+ 
+-    if (LCRNG_RandMod(100) >= encounterRate) {
++    BOOL bites = LCRNG_RandMod(100) < encounterRate;
++#ifdef SDK_PORT_3DS
++    bites = NitroPort_AskBite(bites);
++#endif
++    if (!bites) {
+         return FALSE;
+     }
+ 
+@@ -586,7 +603,13 @@ BOOL WildEncounters_TryMudEncounter(FieldSystem *fieldSystem, FieldBattleDTO **b
+ 
+     InitEncounterFieldParams(fieldSystem, firstPartyMon, encounterData, &encounterFieldParams);
+ 
+-    if (!SpecialEncounter_RepelStepsEmpty(SaveData_GetSpecialEncounters(fieldSystem->saveData))) {
++    BOOL repelActive = !SpecialEncounter_RepelStepsEmpty(SaveData_GetSpecialEncounters(fieldSystem->saveData));
++
++#ifdef SDK_PORT_3DS
++    repelActive = NitroPort_AskRepel(repelActive);
++#endif
++
++    if (repelActive) {
+         Pokemon *v15 = Party_FindFirstEligibleBattler(party);
+ 
+         encounterFieldParams.repelActive = TRUE;
+@@ -603,6 +626,9 @@ BOOL WildEncounters_TryMudEncounter(FieldSystem *fieldSystem, FieldBattleDTO **b
+     } else {
+         gettingEncounter = FALSE;
+     }
++#ifdef SDK_PORT_3DS
++    gettingEncounter = NitroPort_AskEncounter(encounterType, encounterRate, gettingEncounter);
++#endif
+ 
+     memset(&radarData, 0, sizeof(RadarEncounterData));
+     radarData.isRadarEncounter = FALSE;
+@@ -1133,6 +1159,14 @@ static BOOL TryGenerateWildMon(Pokemon *firstPartyMon, const int fishingRodType,
+         GF_ASSERT(FALSE);
+     }
+ 
++    int species = encounterTable[encounterSlot].species;
++
++#ifdef SDK_PORT_3DS
++    int pickedLevel = level;
++    NitroPort_AskWildPick(&species, &pickedLevel, battleParams->mapLabelTextID, encounterType);
++    level = pickedLevel;
++#endif
++
+     if (FirstMonAbilityPreventsEncounter(encounterFieldParams, firstPartyMon, level)) {
+         return FALSE;
+     }
+@@ -1141,7 +1175,7 @@ static BOOL TryGenerateWildMon(Pokemon *firstPartyMon, const int fishingRodType,
+         return FALSE;
+     }
+ 
+-    CreateWildMon(encounterTable[encounterSlot].species, level, partyDest, encounterFieldParams, firstPartyMon, battleParams);
++    CreateWildMon(species, level, partyDest, encounterFieldParams, firstPartyMon, battleParams);
+     return TRUE;
+ }
+ 
+@@ -1451,10 +1485,31 @@ static BOOL TryEncounterRoamer(FieldSystem *fieldSystem, Roamer **encounteredRoa
+     return TRUE;
+ }
+ 
++#ifdef SDK_PORT_3DS
++// Builds the Pokemon again when a cheat wants it shiny or of another nature.
++static void AskCheatsAboutWildMon(Pokemon *mon, u32 trainerID)
++{
++    int species = Pokemon_GetValue(mon, MON_DATA_SPECIES, NULL);
++    int level = Pokemon_GetValue(mon, MON_DATA_LEVEL, NULL);
++    unsigned int personality = Pokemon_GetValue(mon, MON_DATA_PERSONALITY, NULL);
++
++    if (NitroPort_AskWildMade(species, level, trainerID, &personality)) {
++        u32 combinedIVs = Pokemon_GetValue(mon, MON_DATA_COMBINED_IVS, NULL);
++
++        Pokemon_InitAndCalcStats(mon, species, level, combinedIVs, personality);
++        Pokemon_SetValue(mon, MON_DATA_OT_ID, &trainerID);
++    }
++}
++#endif
++
+ static BOOL AddWildMonToParty(const int partySlot, const WildEncounters_FieldParams *encounterFieldParams, Pokemon *mon, FieldBattleDTO *battleParams)
+ {
+     int hasCompoundEyes = 0;
+ 
++#ifdef SDK_PORT_3DS
++    AskCheatsAboutWildMon(mon, encounterFieldParams->trainerID);
++#endif
++
+     if (encounterFieldParams->isFirstMonEgg == FALSE && encounterFieldParams->firstMonAbility == ABILITY_COMPOUND_EYES) {
+         hasCompoundEyes = 1;
+     }
+diff --git a/src/overlay007/shop_menu.c b/src/overlay007/shop_menu.c
+index 0063e086..6906af38 100644
+--- a/src/overlay007/shop_menu.c
++++ b/src/overlay007/shop_menu.c
+@@ -67,6 +67,10 @@
+ #include "res/text/bank/underground_goods.h"
+ #include "res/text/bank/unk_0543.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ #define UNDERGROUND_GOOD_DESCRIPTIONS_START UndergroundGoods_Text_CloseDescription
+ 
+ static u8 Shop_GetCameraPosDest(FieldSystem *fieldSystem);
+@@ -1325,7 +1329,11 @@ static void Shop_SetItemNameToIndex(ShopMenu *shopMenu, u16 itemId, u16 idx)
+ static u32 Shop_GetItemPrice(ShopMenu *shopMenu, u16 itemId)
+ {
+     if (shopMenu->martType == MART_TYPE_NORMAL) {
++#ifdef SDK_PORT_3DS
++        return NitroPort_AskShopPrice(itemId, Item_LoadParam(itemId, ITEM_PARAM_PRICE, HEAP_ID_FIELD2));
++#else
+         return Item_LoadParam(itemId, ITEM_PARAM_PRICE, HEAP_ID_FIELD2);
++#endif
+     } else if (shopMenu->martType == MART_TYPE_FRONTIER) {
+         return Shop_GetItemBPPrice(shopMenu, itemId);
+     } else if (shopMenu->martType == MART_TYPE_DECOR) {
+diff --git a/src/pokemon.c b/src/pokemon.c
+index fa61c954..18271a5e 100644
+--- a/src/pokemon.c
++++ b/src/pokemon.c
+@@ -56,6 +56,10 @@
+ #include "res/pokemon/regional_pokedex_size.h"
+ #include "res/trainers/classes/trbgra.naix"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ #define FATEFUL_ENCOUNTER_LOCATION 3002
+ 
+ static const s8 sNatureFlavorAffinities[][5] = {
+@@ -2706,7 +2710,11 @@ void Pokemon_UpdateFriendship(Pokemon *mon, u8 friendshipEvent, u16 mapID)
+         }
+     }
+ 
++#ifdef SDK_PORT_3DS
++    monFriendship += NitroPort_AskFriendship(monSpeciesEgg, monFriendship, friendshipChange);
++#else
+     monFriendship += friendshipChange;
++#endif
+ 
+     if (monFriendship < 0) {
+         monFriendship = 0;
+@@ -3556,6 +3564,30 @@ BOOL Pokemon_ShouldLevelUp(Pokemon *mon)
+     return FALSE;
+ }
+ 
++#ifdef SDK_PORT_3DS
++BOOL Pokemon_CheatHoldsLevel(Pokemon *mon, int partySlot)
++{
++    if (!NitroPort_CheatListens(NITRO_PORT_EVENT_LEVEL_UP)) {
++        return FALSE;
++    }
++
++    int monSpecies = Pokemon_GetValue(mon, MON_DATA_SPECIES, NULL);
++    int monNextLevel = Pokemon_GetValue(mon, MON_DATA_LEVEL, NULL) + 1;
++    if (monNextLevel > MAX_POKEMON_LEVEL) {
++        return FALSE;
++    }
++
++    u32 nextLevelExp = Pokemon_GetSpeciesBaseExpAt(monSpecies, monNextLevel);
++    if (Pokemon_GetValue(mon, MON_DATA_EXPERIENCE, NULL) < nextLevelExp || NitroPort_AskLevelUp(partySlot, monSpecies, monNextLevel)) {
++        return FALSE;
++    }
++
++    nextLevelExp--;
++    Pokemon_SetValue(mon, MON_DATA_EXPERIENCE, &nextLevelExp);
++    return TRUE;
++}
++#endif
++
+ u16 Pokemon_GetEvolutionTargetSpecies(Party *party, Pokemon *mon, u8 evoClass, u16 evoParam, int *evoTypeResult)
+ {
+     u16 targetSpecies = SPECIES_NONE;
+diff --git a/src/trainer_data.c b/src/trainer_data.c
+index 51ee0186..339545e9 100644
+--- a/src/trainer_data.c
++++ b/src/trainer_data.c
+@@ -20,6 +20,10 @@
+ #include "savedata_misc.h"
+ #include "string_gf.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ static void TrainerData_BuildParty(FieldBattleDTO *dto, int battler, enum HeapID heapID);
+ 
+ void Trainer_Encounter(FieldBattleDTO *dto, const SaveData *saveData, enum HeapID heapID)
+@@ -166,6 +170,67 @@ u8 TrainerClass_Gender(int trclass)
+     return sTrainerClassGender[trclass];
+ }
+ 
++#ifdef SDK_PORT_3DS
++/**
++ * @brief Let cheats change the species and levels a trainer sends out.
++ *
++ * A new species drops the original's form, and set moves give way to the ones
++ * it knows at its level.
++ *
++ * @param dto     The parent FieldBattleDTO struct containing trainer data.
++ * @param battler Which battler's party was loaded.
++ * @param buf     The trainer's party as loaded from data.
++ * @param mon     Scratch space.
++ */
++static void TrainerData_AskCheats(const FieldBattleDTO *dto, int battler, void *buf, Pokemon *mon)
++{
++    static const u8 sizes[] = {
++        [TRDATATYPE_BASE] = sizeof(TrainerMonBase),
++        [TRDATATYPE_WITH_MOVES] = sizeof(TrainerMonWithMoves),
++        [TRDATATYPE_WITH_ITEM] = sizeof(TrainerMonWithItem),
++        [TRDATATYPE_WITH_MOVES_AND_ITEM] = sizeof(TrainerMonWithMovesAndItem),
++    };
++    const int dataType = dto->trainer[battler].header.monDataType;
++    const int partySize = dto->trainer[battler].header.partySize;
++    const BOOL ally = battler == BATTLER_PLAYER_2;
++
++    if (dto->battleType & (BATTLE_TYPE_LINK | BATTLE_TYPE_FRONTIER)) {
++        return;
++    }
++
++    for (int i = 0; i < partySize; i++) {
++        // All four layouts begin like this one.
++        TrainerMonBase *trmon = (TrainerMonBase *)((u8 *)buf + i * sizes[dataType]);
++        const int oldSpecies = trmon->species & 0x3FF;
++        int species = oldSpecies;
++        int level = trmon->level;
++
++        if (!NitroPort_AskTrainerMon(dto->trainerIDs[battler], ally, i, partySize, &species, &level)) {
++            continue;
++        }
++
++        trmon->level = level;
++        if (species == oldSpecies) {
++            continue;
++        }
++        trmon->species = species;
++
++        u16 *moves = NULL;
++        if (dataType == TRDATATYPE_WITH_MOVES) {
++            moves = ((TrainerMonWithMoves *)trmon)->moves;
++        } else if (dataType == TRDATATYPE_WITH_MOVES_AND_ITEM) {
++            moves = ((TrainerMonWithMovesAndItem *)trmon)->moves;
++        }
++        if (moves != NULL) {
++            Pokemon_InitWith(mon, species, level, 0, TRUE, 0, OTID_NOT_SHINY, 0);
++            for (int j = 0; j < LEARNED_MOVES_MAX; j++) {
++                moves[j] = Pokemon_GetValue(mon, MON_DATA_MOVE1 + j, NULL);
++            }
++        }
++    }
++}
++#endif
++
+ /**
+  * @brief Build the party for a trainer as loaded in the FieldBattleDTO struct.
+  *
+@@ -191,6 +256,12 @@ static void TrainerData_BuildParty(FieldBattleDTO *dto, int battler, enum HeapID
+ 
+     Trainer_LoadParty(dto->trainerIDs[battler], buf);
+ 
++#ifdef SDK_PORT_3DS
++    if (NitroPort_CheatListens(NITRO_PORT_EVENT_TRAINER_PARTY)) {
++        TrainerData_AskCheats(dto, battler, buf, mon);
++    }
++#endif
++
+     // determine which magic gender-specific modifier to use for the RNG function
+     genderMod = TrainerClass_Gender(dto->trainer[battler].header.trainerType) == GENDER_FEMALE
+         ? 120
+diff --git a/src/unk_020528D0.c b/src/unk_020528D0.c
+index c47dea1d..ac42bbe4 100644
+--- a/src/unk_020528D0.c
++++ b/src/unk_020528D0.c
+@@ -35,6 +35,10 @@
+ #include "system.h"
+ #include "text.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ typedef struct {
+     int unk_00;
+     FieldSystem *fieldSystem;
+@@ -214,6 +218,9 @@ BOOL FieldTask_BlackOutFromBattle(FieldTask *task)
+         Location_InitFly(warpId, FieldOverworldState_GetExitLocation(fieldState));
+         FieldTask_ChangeMapByLocation(task, &location);
+         FieldSystem_ClearPartnerTrainer(fieldSystem);
++#ifdef SDK_PORT_3DS
++        NitroPort_TellBlackout();
++#endif
+         (*state)++;
+         break;
+     }
+diff --git a/src/unk_02054884.c b/src/unk_02054884.c
+index f29ef778..17e47f91 100644
+--- a/src/unk_02054884.c
++++ b/src/unk_02054884.c
+@@ -43,6 +43,13 @@ BOOL Pokemon_GiveMonFromScript(enum HeapID heapID, SaveData *saveData, u16 speci
+     Party *party;
+     TrainerInfo *trainerInfo = SaveData_GetTrainerInfo(saveData);
+ 
++#ifdef SDK_PORT_3DS
++    int giftSpecies = species, giftLevel = level;
++    NitroPort_AskGift(&giftSpecies, &giftLevel, FALSE);
++    species = giftSpecies;
++    level = giftLevel;
++#endif
++
+     party = SaveData_GetParty(saveData);
+     mon = Pokemon_New(heapID);
+ 
+@@ -73,6 +80,12 @@ BOOL sub_02054930(int unused, SaveData *saveData, u16 param2, u8 param3, int par
+ 
+     Pokemon_Init(mon);
+ 
++#ifdef SDK_PORT_3DS
++    int eggSpecies = param2, eggLevel = 1;
++    NitroPort_AskGift(&eggSpecies, &eggLevel, TRUE);
++    param2 = eggSpecies;
++#endif
++
+     v0 = SpecialMetLoc_GetId(param4, param5);
+     Egg_CreateEgg(mon, param2, param3, trainerInfo, 4, v0);
+ 

@@ -1,0 +1,57 @@
+# Cheats. Copy this file and the .lua files you want to
+# sdmc:/3ds/kohjoh/cheats/ or sdmc:/3ds/sinjoh/cheats/
+# and change off to on. Read once, when the game starts.
+
+# Built into the game
+fast_text = off
+fast_hp_bars = off
+no_low_hp_beep = off
+always_run = off
+walk_through_walls = off
+hm_without_move = off
+fast_heal = off
+set_mode = off
+type_hints = off
+
+# Scripts
+exp_all = off
+exp_all.percent = 50
+exp_rate = off
+exp_rate.percent = 200
+level_cap = off
+level_cap.limit = 50
+infinite_repel = off
+shiny_odds = off
+shiny_odds.one_in = 512
+reusable_tms = off
+endless_items = off
+sure_catch = off
+no_battle_items = off
+must_nickname = off
+tougher_trainers = off
+tougher_trainers.percent = 120
+tougher_trainers.allies = off
+guests = off
+guests.one_in = 10
+random_species = off
+random_species.seed = 1
+random_species.trainers = on
+sure_hit = off
+damage_scale = off
+damage_scale.dealt = 100
+damage_scale.taken = 100
+endless_pp = off
+sure_escape = off
+obedience = off
+prize_money = off
+prize_money.percent = 200
+no_encounters = off
+sure_bite = off
+fast_eggs = off
+fast_eggs.steps = 25
+ev_rate = off
+ev_rate.percent = 200
+friendship = off
+friendship.percent = 300
+shop_sale = off
+shop_sale.percent = 50
