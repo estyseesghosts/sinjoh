@@ -1,0 +1,312 @@
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 14:09:55 -0500
+Subject: [PATCH] battle: draw backdrop behind the message box (SDK_PORT_3DS)
+
+The port shows the screen beside the message box, where the DS drew nothing
+but the box. The battle backdrop ends at tile row 19, so black showed there,
+and the box itself slid in black during the opening. Carry the backdrop on
+down behind the box, using the copy of its ground that the platforms are not
+painted into, and keep the box off the screen until it has its colours.
+Platinum also paints the box's see-through edges black, which this turns off.
+The same change as kohjoh's patch 2018.
+---
+diff --git a/include/battle/battle_main.h b/include/battle/battle_main.h
+index 533b77a7..0e8f5d05 100644
+--- a/include/battle/battle_main.h
++++ b/include/battle/battle_main.h
+@@ -3,6 +3,7 @@
+ 
+ #include "struct_decls/battle_system.h"
+ 
++#include "bg_window.h"
+ #include "field_battle_data_transfer.h"
+ #include "overlay_manager.h"
+ #include "party.h"
+@@ -27,5 +28,9 @@ void BattleSystem_ExitSubMenu(BattleSystem *battleSys);
+ void BattleSystem_HideBattleScreen(BattleSystem *battleSys);
+ void BattleSystem_SetupBattleScreen(BattleSystem *battleSys);
+ void BattleSystem_LoadFightOverlay(BattleSystem *battleSys, int flags);
++#ifdef SDK_PORT_3DS
++void BattleBg_ContinueBelowScreen(BgConfig *bgConfig, u8 bgLayer);
++void BattleSystem_StartMessageBoxSlide(BattleSystem *battleSys);
++#endif
+ 
+ #endif // POKEPLATINUM_BATTLE_BATTLE_MAIN_H
+diff --git a/src/battle/battle_display.c b/src/battle/battle_display.c
+index d2528aee..b7d50476 100644
+--- a/src/battle/battle_display.c
++++ b/src/battle/battle_display.c
+@@ -5363,13 +5363,23 @@ static void SysTask_SetupUI(SysTask *task, void *data)
+                 MI_CpuCopy16(BattleSystem_GetSavedObjPalettes(uiSetupTaskData->battleSys), PaletteData_GetUnfadedBuffer(paletteData, 2), PALETTE_SIZE_BYTES * 4);
+             }
+ 
++#ifdef SDK_PORT_3DS
++            /* The port's message box fades in with the backdrop (palettes
++             * 10-11 too) and slides up from below the screen. It must arrive
++             * before frame 50, when a trainer battle's first line starts. */
++            PaletteData_StartFade(paletteData, PLTTBUF_MAIN_BG_F, 0xFFFF, 0, 16, 0, fadeTarget);
++            BattleSystem_StartMessageBoxSlide(uiSetupTaskData->battleSys);
++#else
+             PaletteData_StartFade(paletteData, PLTTBUF_MAIN_BG_F, 0xF3FF, 0, 16, 0, fadeTarget);
++#endif
+             PaletteData_StartFade(paletteData, PLTTBUF_MAIN_OBJ_F, 0x3FFF, 0, 16, 0, fadeTarget);
+             PaletteData_StartFade(paletteData, PLTTBUF_SUB_BG_F | PLTTBUF_SUB_OBJ_F, 0xFFFF, 0, 16, 0, fadeTarget);
+         }
+ 
+         if (uiSetupTaskData->frameCount >= 50) {
++#ifndef SDK_PORT_3DS
+             PaletteData_StartFade(paletteData, PLTTBUF_MAIN_BG_F, 0xC00, 0, 16, 0, 0);
++#endif
+             uiSetupTaskData->step++;
+         }
+         break;
+@@ -5404,6 +5414,10 @@ static void SysTask_SetupUI(SysTask *task, void *data)
+         PaletteData_StartFade(paletteData, PLTTBUF_MAIN_BG_F, 0xFFFF, 0, 0, 0, 0x7FFF);
+         PaletteData_StartFade(paletteData, PLTTBUF_MAIN_OBJ_F, 0x3FFF, 0, 0, 0, 0xFFFF);
+         PaletteData_StartFade(paletteData, PLTTBUF_SUB_BG_F | PLTTBUF_SUB_OBJ_F, 0xFFFF, 0, 0, 0, 0x7FFF);
++#ifdef SDK_PORT_3DS
++        /* The skipped animation: the box must still arrive. */
++        BattleSystem_StartMessageBoxSlide(uiSetupTaskData->battleSys);
++#endif
+         uiSetupTaskData->step = 3;
+         break;
+     }
+diff --git a/src/battle/battle_main.c b/src/battle/battle_main.c
+index 571c6d56..893dfffd 100644
+--- a/src/battle/battle_main.c
++++ b/src/battle/battle_main.c
+@@ -446,12 +446,20 @@ void BattleSystem_SetupBattleScreen(BattleSystem *battleSys)
+ 
+     int frame = BattleSystem_GetOptionsFrame(battleSys);
+ 
++#ifdef SDK_PORT_3DS
++    /* Backdrop shows around the message box, so its frame stays see-through. */
++    ReplaceTransparentTiles(battleSys->bgConfig, 1, 1, 0, frame, HEAP_ID_BATTLE);
++#else
+     ReplaceTransparentTiles(battleSys->bgConfig, 1, 1, 10, frame, HEAP_ID_BATTLE);
++#endif
+     Graphics_LoadTilesToBgLayer(NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 3 + battleSys->background, battleSys->bgConfig, BG_LAYER_MAIN_3, 0, 0, 1, HEAP_ID_BATTLE);
+     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 172 + battleSys->background * 3 + BattleSystem_GetBackgroundTimeOffset(battleSys), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, 0, PLTT_DEST(0));
+     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_GRAPHIC__PL_WINFRAME, GetMessageBoxPaletteNARCMember(frame), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, PALETTE_SIZE_BYTES, PLTT_DEST(10));
+     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_GRAPHIC__PL_FONT, 7, HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, PALETTE_SIZE_BYTES, PLTT_DEST(11));
+     Graphics_LoadTilemapToBgLayer(NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 2, battleSys->bgConfig, 3, 0, 0, 1, HEAP_ID_BATTLE);
++#ifdef SDK_PORT_3DS
++    BattleBg_ContinueBelowScreen(battleSys->bgConfig, BG_LAYER_MAIN_3);
++#endif
+ 
+     GX_SetVisibleWnd(GX_WNDMASK_NONE);
+     GXS_SetVisibleWnd(GX_WNDMASK_NONE);
+@@ -623,8 +631,15 @@ static void BattleMain_InitGraphics(ApplicationManager *appMan)
+ 
+     battleSys->taskDrawSprites = SysTask_Start(SysTask_DrawSprites, battleSys, 60000);
+     battleSys->taskUpdateRedHPSound = SysTask_Start(SysTask_UpdateRedHPSound, battleSys, 50000);
++#ifdef SDK_PORT_3DS
++    /* The port shows backdrop behind the message box, so the box stays below
++     * the screen until the opening fades it in (BattleSystem_StartMessageBoxSlide). */
++    battleSys->yOffset = -51;
++    Bg_SetOffset(battleSys->bgConfig, BG_LAYER_MAIN_1, BG_OFFSET_UPDATE_SET_Y, battleSys->yOffset);
++#else
+     battleSys->taskFlyInMessageBox = SysTask_ExecuteOnVBlank(SysTask_FlyInMessageBox, battleSys, 1200);
+     battleSys->yOffset = -51;
++#endif
+ 
+     BattleSys_SetRenderControlFlags(battleSys);
+     BagCursor_ResetBattle(BattleSystem_GetBagCursor(battleSys));
+@@ -896,12 +911,20 @@ static void BattleMain_InitBattleGraphics(BattleSystem *battleSys, BgConfig *bgC
+ 
+     int frame = BattleSystem_GetOptionsFrame(battleSys);
+ 
++#ifdef SDK_PORT_3DS
++    /* Backdrop shows around the message box, so its frame stays see-through. */
++    ReplaceTransparentTiles(bgConfig, 1, 1, 0, frame, HEAP_ID_BATTLE);
++#else
+     ReplaceTransparentTiles(bgConfig, 1, 1, 10, frame, HEAP_ID_BATTLE);
++#endif
+     Graphics_LoadTilesToBgLayer(NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 3 + battleSys->background, bgConfig, BG_LAYER_MAIN_3, 0, 0, 1, HEAP_ID_BATTLE);
+     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 172 + battleSys->background * 3 + BattleSystem_GetBackgroundTimeOffset(battleSys), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, 0, PLTT_DEST(0));
+     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_GRAPHIC__PL_WINFRAME, GetMessageBoxPaletteNARCMember(frame), HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, PALETTE_SIZE_BYTES, PLTT_DEST(10));
+     PaletteData_LoadBufferFromFileStart(battleSys->paletteData, NARC_INDEX_GRAPHIC__PL_FONT, 7, HEAP_ID_BATTLE, PLTTBUF_MAIN_BG, PALETTE_SIZE_BYTES, PLTT_DEST(11));
+     Graphics_LoadTilemapToBgLayer(NARC_INDEX_BATTLE__GRAPHIC__PL_BATT_BG, 2, bgConfig, 3, 0, 0, 1, HEAP_ID_BATTLE);
++#ifdef SDK_PORT_3DS
++    BattleBg_ContinueBelowScreen(bgConfig, BG_LAYER_MAIN_3);
++#endif
+ 
+     GX_SetVisibleWnd(GX_WNDMASK_NONE);
+     GXS_SetVisibleWnd(GX_WNDMASK_NONE);
+@@ -1605,6 +1628,112 @@ static void SysTask_FlyInMessageBox(SysTask *task, void *inBattleSys)
+     }
+ }
+ 
++#ifdef SDK_PORT_3DS
++#define BG_SCREEN_SIZE_BYTES 0x800
++#define BG_SCREEN_COLUMNS    32
++#define BG_TILE_V_FLIP       0x0800
++#define BG_TILE_FLIPS        0x0C00
++#define BG_TILE_INDEX        0x03FF
++/* Tile row 18 is line 144, the top of the message box. */
++#define BG_BOX_FIRST_ROW     18
++#define BG_BOX_LAST_END_ROW  20
++/* Rows 24-27 are lines 192-223, shown while the backdrop shakes. */
++#define BG_FILL_END_ROW      28
++
++static BOOL BattleBg_RowIsEmpty(const u16 *screen, int row)
++{
++    int column;
++
++    for (column = 0; column < BG_SCREEN_COLUMNS; column++) {
++        if (screen[row * BG_SCREEN_COLUMNS + column] != 0) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++/* Whether a row is one whole row of the tile sheet, upside down, with at least
++ * `above` more rows above it in the sheet. */
++static BOOL BattleBg_RowIsFlippedSheetRow(const u16 *row, int above)
++{
++    int first = row[0] & BG_TILE_INDEX;
++    int column;
++
++    if (first < above * BG_SCREEN_COLUMNS) {
++        return FALSE;
++    }
++    for (column = 0; column < BG_SCREEN_COLUMNS; column++) {
++        if ((row[column] & (BG_TILE_INDEX | BG_TILE_FLIPS)) != ((first + column) | BG_TILE_V_FLIP)) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++/* Battle backgrounds stop behind the message box, where the DS never showed
++ * them. The port does. The usual background ends in an upside-down row of a
++ * spare copy of its ground, so carry on up that copy: the game paints the
++ * platforms into the other copy, and mirroring that would show them twice.
++ * Anything else has its last rows mirrored. A screen is left alone unless its
++ * art ends in rows 18-20 with nothing below it down to row 27.
++ * Rows from 18 on are all behind the box on the DS. */
++void BattleBg_ContinueBelowScreen(BgConfig *bgConfig, u8 bgLayer)
++{
++    u16 *map = Bg_GetTilemapBuffer(bgConfig, bgLayer);
++    u32 screens = bgConfig->bgs[bgLayer].bufferSize / BG_SCREEN_SIZE_BYTES;
++    BOOL changed = FALSE;
++    u32 i;
++
++    if (map == NULL) {
++        return;
++    }
++    /* Only the two screens of the first 256 lines. */
++    for (i = 0; i < screens && i < 2; i++) {
++        u16 *screen = &map[i * (BG_SCREEN_SIZE_BYTES / sizeof(u16))];
++        int end = BG_BOX_FIRST_ROW;
++        int row;
++        int column;
++        BOOL spare;
++
++        while (end <= BG_BOX_LAST_END_ROW && !BattleBg_RowIsEmpty(screen, end)) {
++            end++;
++        }
++        if (end > BG_BOX_LAST_END_ROW || BattleBg_RowIsEmpty(screen, end - 1)) {
++            continue;
++        }
++        for (row = end; row < BG_FILL_END_ROW && BattleBg_RowIsEmpty(screen, row); row++) {
++        }
++        if (row < BG_FILL_END_ROW) {
++            continue;
++        }
++        spare = BattleBg_RowIsFlippedSheetRow(&screen[(end - 1) * BG_SCREEN_COLUMNS], BG_FILL_END_ROW - end);
++        for (row = end; row < BG_FILL_END_ROW; row++) {
++            for (column = 0; column < BG_SCREEN_COLUMNS; column++) {
++                u16 *tile = &screen[row * BG_SCREEN_COLUMNS + column];
++
++                if (spare) {
++                    *tile = tile[-BG_SCREEN_COLUMNS] - BG_SCREEN_COLUMNS;
++                } else {
++                    *tile = screen[(2 * end - 1 - row) * BG_SCREEN_COLUMNS + column] ^ BG_TILE_V_FLIP;
++                }
++            }
++        }
++        changed = TRUE;
++    }
++    if (changed) {
++        Bg_CopyTilemapBufferToVRAM(bgConfig, bgLayer);
++    }
++}
++
++void BattleSystem_StartMessageBoxSlide(BattleSystem *battleSys)
++{
++    if (battleSys->yOffset != -51) {
++        return;
++    }
++    battleSys->taskFlyInMessageBox = SysTask_ExecuteOnVBlank(SysTask_FlyInMessageBox, battleSys, 1200);
++}
++#endif
++
+ static void NitroStaticInit(void)
+ {
+     if (!CommManager_IsConnectedToWifi()) {
+diff --git a/src/battle_anim/battle_anim_system.c b/src/battle_anim/battle_anim_system.c
+index 9548ea09..ba7b3336 100644
+--- a/src/battle_anim/battle_anim_system.c
++++ b/src/battle_anim/battle_anim_system.c
+@@ -15,6 +15,9 @@
+ #include "struct_defs/move_animation.h"
+ 
+ #include "battle/battle_anim_battler_context.h"
++#ifdef SDK_PORT_3DS
++#include "battle/battle_main.h"
++#endif
+ #include "battle/battle_system.h"
+ #include "battle/pokemon_sprite_data.h"
+ #include "battle_anim/battle_anim_helpers.h"
+@@ -2227,6 +2230,9 @@ static void BattleBgSwitch_SetBg(BattleBgSwitch *bgSwitch, BattleAnimSystem *sys
+         0,
+         TRUE,
+         system->heapID);
++#ifdef SDK_PORT_3DS
++    BattleBg_ContinueBelowScreen(system->bgConfig, bgLayer);
++#endif
+ }
+ 
+ static BOOL BattleBgSwitch_IsFlagSet(int flags, int flag)
+@@ -2454,6 +2460,9 @@ static BOOL BattleBgRestore_Blend(SysTask *task, BattleBgSwitch *bgSwitch)
+         }
+ 
+         Graphics_LoadTilemapToBgLayer(bgSwitch->battleAnimSystem->battleBgRefs.narcID, bgSwitch->battleAnimSystem->battleBgRefs.tilemapNarcMemberIdx, bgSwitch->battleAnimSystem->bgConfig, BATTLE_BG_EFFECT, 0, 0, TRUE, bgSwitch->battleAnimSystem->heapID);
++#ifdef SDK_PORT_3DS
++        BattleBg_ContinueBelowScreen(bgSwitch->battleAnimSystem->bgConfig, BATTLE_BG_EFFECT);
++#endif
+         bgSwitch->state++;
+         break;
+ 
+@@ -2577,6 +2586,9 @@ static BOOL BattleBgRestore_Fade(SysTask *task, BattleBgSwitch *bgSwitch)
+         }
+ 
+         Graphics_LoadTilemapToBgLayer(bgSwitch->battleAnimSystem->battleBgRefs.narcID, bgSwitch->battleAnimSystem->battleBgRefs.tilemapNarcMemberIdx, bgSwitch->battleAnimSystem->bgConfig, BG_LAYER_MAIN_3, 0, 0, TRUE, bgSwitch->battleAnimSystem->heapID);
++#ifdef SDK_PORT_3DS
++        BattleBg_ContinueBelowScreen(bgSwitch->battleAnimSystem->bgConfig, BG_LAYER_MAIN_3);
++#endif
+         Bg_ToggleLayer(BATTLE_BG_EFFECT, TRUE);
+ 
+         bgSwitch->state++;
+@@ -2790,6 +2802,9 @@ void BattleAnimSystem_LoadBaseBg(BattleAnimSystem *system, enum BgLayer bgLayer)
+     }
+ 
+     Graphics_LoadTilemapToBgLayer(system->battleBgRefs.narcID, system->battleBgRefs.tilemapNarcMemberIdx, system->bgConfig, bgLayer, 0, 0, TRUE, system->heapID);
++#ifdef SDK_PORT_3DS
++    BattleBg_ContinueBelowScreen(system->bgConfig, bgLayer);
++#endif
+ }
+ 
+ void BattleAnimSystem_UnloadBaseBg(BattleAnimSystem *system, enum BgLayer bgLayer)
+@@ -2952,6 +2967,9 @@ static void BattleAnimScriptCmd_SetBg(BattleAnimSystem *system)
+         0,
+         TRUE,
+         system->heapID);
++#ifdef SDK_PORT_3DS
++    BattleBg_ContinueBelowScreen(system->bgConfig, BG_LAYER_MAIN_3);
++#endif
+ }
+ 
+ static void BattleAnimScriptCmd_SwitchBgEx(BattleAnimSystem *system)
