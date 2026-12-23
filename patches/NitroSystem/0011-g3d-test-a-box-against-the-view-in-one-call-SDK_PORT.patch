@@ -1,0 +1,44 @@
+From ed5b2278ef2304b67e5df9f0322399a17e30281b Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 05:23:26 -0500
+Subject: [PATCH] g3d: test a box against the view in one call (SDK_PORT_3DS)
+
+NNS_G3dPortBoxTest answers what the global state flush, MTX_PUSH, MTX_SCALE,
+POLYGON_ATTR, BEGIN, END, BOX_TEST and MTX_POP answer together. The port
+works it out without sending them (NitroPort_GxBoxTest).
+---
+ libraries/g3d/src/glbstate.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/libraries/g3d/src/glbstate.c b/libraries/g3d/src/glbstate.c
+index f0b64db..5833e4f 100644
+--- a/libraries/g3d/src/glbstate.c
++++ b/libraries/g3d/src/glbstate.c
+@@ -3,6 +3,7 @@
+ #ifdef SDK_PORT_3DS
+ #include <stddef.h>
+ extern void NitroPort_GxFifoWords(const u32 *words, size_t count);
++extern int NitroPort_GxBoxTest(const u32 *state, const u32 *scale, const u32 *box);
+ #endif
+ 
+ void NNS_G3dGlbInit (void)
+@@ -490,3 +491,19 @@ void NNS_G3dGlbGetViewPort (int * px1, int * py1, int * px2, int * py2)
+ }
+ 
+ NNSG3dGlb NNS_G3dGlb;
++
++#ifdef SDK_PORT_3DS
++/* Tests a box against the view with the global state and `scale` applied, as
++ * NNS_G3dGlbFlushP, MTX_PUSH, MTX_SCALE, BOX_TEST and MTX_POP do together.
++ * Returns -1 when geometry commands are still queued: the caller then sends
++ * those commands itself. */
++int NNS_G3dPortBoxTest (const u32 * scale, const u32 * box)
++{
++    if (!NNS_G3dGeIsImmOK()) {
++        return -1;
++    }
++    NNS_G3dGlb.flag &= ~NNS_G3D_GLB_FLAG_FLUSH_WVP;
++    NNS_G3dGlb.flag &= ~NNS_G3D_GLB_FLAG_FLUSH_VP;
++    return NitroPort_GxBoxTest((const u32 *)&NNS_G3dGlb.cmd0, scale, box);
++}
++#endif

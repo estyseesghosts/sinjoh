@@ -1,0 +1,39 @@
+From cad0a219a8133f7014c94baeb0292944cb521fb6 Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 05:23:26 -0500
+Subject: [PATCH] g3d: send a command word and its parameters together
+ (SDK_PORT_3DS)
+
+NNS_G3dGeBufferOP_N wrote the command word and then its parameters, so the
+port had to hold the word until they arrived and decode them on its slow
+path. NitroPort_GxCommands takes both at once.
+---
+ libraries/g3d/src/gecom.c | 9 ++++-----
+ 1 file changed, 4 insertions(+), 5 deletions(-)
+
+diff --git a/libraries/g3d/src/gecom.c b/libraries/g3d/src/gecom.c
+index 8add3c4..8f9b19f 100644
+--- a/libraries/g3d/src/gecom.c
++++ b/libraries/g3d/src/gecom.c
+@@ -1,6 +1,6 @@
+ #include <nnsys/g3d/gecom.h>
+ #if defined(SDK_PORT_3DS)
+-extern void NitroPort_GxFifoWord(u32 value);
++extern void NitroPort_GxCommands(u32 op, const u32 *args, u32 num);
+ extern void NitroPort_GxResourceList(const void *list, u32 size_bytes);
+ #endif
+ 
+@@ -154,10 +154,9 @@ void NNS_G3dGeBufferOP_N (u32 op, const u32 * args, u32 num)
+     }
+ 
+     #if defined(SDK_PORT_3DS)
+-    NitroPort_GxFifoWord(op);
+-    if (num > 0) {
+-        sendNB(args, (void *)&reg_G3X_GXFIFO, num << 2);
+-    }
++    /* Header and parameters together: apart, the port has to keep the
++     * header until the parameters arrive. */
++    NitroPort_GxCommands(op, args, num);
+     #else
+     reg_G3X_GXFIFO = op;
+     sendNB(args, (void *)&reg_G3X_GXFIFO, num << 2);
