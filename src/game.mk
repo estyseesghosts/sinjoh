@@ -315,7 +315,7 @@ ENGINE_DS_SRCS := $(sort $(wildcard $(ROOT)/engine/src/runtime/*.c)) \
                   $(sort $(wildcard $(ROOT)/src/game/*.c))
 ENGINE_DS_OBJS := $(ENGINE_DS_SRCS:$(ROOT)/%.c=$(OUT)/ds/%.o)
 
-ENGINE_CTR_DIRS := app graphics audio storage diagnostics
+ENGINE_CTR_DIRS := app cheats graphics audio storage diagnostics
 ENGINE_CTR_SRCS := $(sort $(foreach d,$(ENGINE_CTR_DIRS),$(wildcard $(ROOT)/engine/src/$(d)/*.c)))
 ENGINE_CTR_SRCS += $(sort $(foreach d,$(ENGINE_CTR_DIRS),$(wildcard $(ROOT)/engine/src/$(d)/*/*.c)))
 ENGINE_CTR_SRCS += $(sort $(wildcard $(ROOT)/src/graphics/*/*.c))
