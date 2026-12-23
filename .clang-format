@@ -1,0 +1,16 @@
+# Coffeepot's baseline style (c-style-guide.md, "A baseline .clang-format"):
+# 4 spaces, no tabs, ~100 columns, attached braces, no one-line bodies, and
+# no include sorting. Never format the decompilation, the SDK or generated
+# files. Formatting is a commit of its own, not mixed with other changes.
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 4
+UseTab: Never
+ColumnLimit: 100
+BreakBeforeBraces: Attach
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+PointerAlignment: Right
+SortIncludes: Never
+InsertBraces: true

@@ -1,0 +1,18 @@
+# Settings for engine/tools/xtask. See engine/docs/quality.md. The engine
+# itself is checked in its own repository.
+
+source_dirs = ["src", "tests", "tools", "builder"]
+include_dirs = ["src", "engine/src", "engine/src/runtime"]
+line_limit = 1500
+checks = ["line-limit", "fmt", "unbraced", "own-header", "headers", "guards", "forbidden", "engine-pin"]
+
+[check_exclude]
+# Adapted SDK headers: kept in the SDK's own layout, to compare against it.
+fmt = ["src/compat/platinum/include"]
+
+[tests.build-guard]
+command = ["python", "tests/native/test_build_guard.py"]
+
+[tests.dependencies]
+command = ["python", "tests/native/test_build_dependencies.py"]
+requires = ["cc", "make"]
