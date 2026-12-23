@@ -19,7 +19,7 @@ tree="$root/build/game/3ds$suffix"
 cd "$root"
 clean=:
 if [ "${SINJOH_CLEAN:-0}" = 1 ]; then
-    clean="rm -rf build/game/3ds$suffix/* engine/compat/nitro/build/3ds$suffix engine/compat/nitrosystem/build/3ds$suffix"
+    clean="rm -rf build/game/3ds$suffix/* engine/src/compat/nitro/build/3ds$suffix engine/src/compat/nitrosystem/build/3ds$suffix"
 fi
 exec python3 tools/build_guard.py lock --tree "$tree" -- \
-    sh -c "$clean && exec make -f engine/game.mk TARGET=3ds program PROFILE=$profile \"\$@\"" sh "$@"
+    sh -c "$clean && exec make -f src/game.mk TARGET=3ds program PROFILE=$profile \"\$@\"" sh "$@"

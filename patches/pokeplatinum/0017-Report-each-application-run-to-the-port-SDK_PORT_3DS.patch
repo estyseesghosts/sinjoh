@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 06:44:52 +0000
+Subject: [PATCH] Report each application run to the port (SDK_PORT_3DS)
+
+Platinum must report the application on screen the same way the other
+port does, so the shared engine can tell the field from other screens.
+ApplicationManager_Exec wraps its body with NitroPort_AppEnter/Leave
+under SDK_PORT_3DS; the deepest run of a frame is the visible screen.
+Display only: no game state or save is touched.
+---
+ src/overlay_manager.c | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/overlay_manager.c b/src/overlay_manager.c
+--- a/src/overlay_manager.c
++++ b/src/overlay_manager.c
+@@ -1,5 +1,9 @@
+ #include "overlay_manager.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_app.h>
++#endif
++
+ #include <nitro.h>
+ #include <string.h>
+ 
+@@ -60,7 +64,7 @@
+     OVERLAY_EXEC_EXIT,
+ };
+ 
+-BOOL ApplicationManager_Exec(ApplicationManager *appMan)
++static BOOL ApplicationManager_ExecStep(ApplicationManager *appMan)
+ {
+     switch (appMan->execState) {
+     case OVERLAY_EXEC_LOAD:
+@@ -97,3 +101,17 @@
+ 
+     return FALSE;
+ }
++
++BOOL ApplicationManager_Exec(ApplicationManager *appMan)
++{
++#ifdef SDK_PORT_3DS
++    // The port names the screen on display from the deepest running application
++    // (issue #15); display only.
++    NitroPort_AppEnter((const void *)appMan->template.init);
++    BOOL done = ApplicationManager_ExecStep(appMan);
++    NitroPort_AppLeave();
++    return done;
++#else
++    return ApplicationManager_ExecStep(appMan);
++#endif
++}
+-- 
+2.43.0
