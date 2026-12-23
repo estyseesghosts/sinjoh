@@ -366,6 +366,10 @@ ENGINE_CTR_CFLAGS := -std=gnu11 -O2 -g -Wall -Wno-unused-function \
                      -I$(DEVKITPRO)/libctru/include -I$(ROOT)/engine/src -I$(ROOT)/src \
                      -I$(ROOT)/engine/src/runtime -I$(OUT)/gen
 
+# This one reads the game's own data, so it needs the game's headers.
+$(OUT)/ds/src/game/kj_cheats_platinum.o: ENGINE_DS_CFLAGS = $(GAME_CFLAGS)
+$(OUT)/ds/src/game/kj_cheats_platinum.o: $(GAME_GENERATED) | libs
+
 $(OUT)/ds/%.o: $(ROOT)/%.c | $(FX_CONST_H)
 	@mkdir -p $(dir $@)
 	@echo "  DS  $(<:$(ROOT)/%=%)"

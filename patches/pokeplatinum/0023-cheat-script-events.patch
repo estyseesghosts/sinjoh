@@ -1,5 +1,5 @@
 From: terezi <jules@foxtails.me>
-Date: Wed, 23 Dec 2026 16:11:01 -0500
+Date: Wed, 23 Dec 2026 16:46:13 -0500
 Subject: [PATCH] Tell the port's cheat scripts what happens (SDK_PORT_3DS)
 
 Scripts on the SD card may answer when the game picks or makes a wild Pokemon,
@@ -8,6 +8,10 @@ uses up an item or gives a Pokemon away. They may change hits, critical hits,
 damage, PP, escapes, obedience, prize money, effort values, friendship, Egg
 cycles, shop prices and whether a step or a cast meets anything. They also hear
 about battles, turns, fainting, steps, maps and blacking out. The engine's nitro_port_cheats.h lists the questions.
+
+What scripts remember is told to the engine with the save's own counter and
+checksum: just before the main part is written, after it is read, and when a new
+game clears it. The save itself holds nothing of it.
 
 With no script listening every answer is the game's own, and nothing here draws
 from the game's random numbers. Link battles, the Battle Frontier and recorded
@@ -686,7 +690,7 @@ index 20cc4470..003191b2 100644
  
  void FieldBattleDTO_UpdatePokedex(const FieldBattleDTO *dto, FieldSystem *fieldSystem)
 diff --git a/src/field_map_change.c b/src/field_map_change.c
-index f6923e9a..b22dc653 100644
+index f6923e9a..e9871525 100644
 --- a/src/field_map_change.c
 +++ b/src/field_map_change.c
 @@ -74,6 +74,10 @@
@@ -706,7 +710,7 @@ index f6923e9a..b22dc653 100644
      fieldSystem->wildBattleMetadata.wildMonDefeated = 0;
 +
 +#ifdef SDK_PORT_3DS
-+    NitroPort_TellMapEnter(mapHeaderID, MapHeader_GetMapLabelTextID(mapHeaderID));
++    NitroPort_TellMapEnter(mapHeaderID, MapHeader_GetMapLabelTextID(mapHeaderID), !noWarp);
 +#endif
  }
  
@@ -717,7 +721,7 @@ index f6923e9a..b22dc653 100644
      fieldSystem->wildBattleMetadata.wildMonDefeated = 0;
 +
 +#ifdef SDK_PORT_3DS
-+    NitroPort_TellMapEnter(mapHeaderID, MapHeader_GetMapLabelTextID(mapHeaderID));
++    NitroPort_TellMapEnter(mapHeaderID, MapHeader_GetMapLabelTextID(mapHeaderID), !param1);
 +#endif
  }
  
@@ -1053,6 +1057,58 @@ index fa61c954..18271a5e 100644
  u16 Pokemon_GetEvolutionTargetSpecies(Party *party, Pokemon *mon, u8 evoClass, u16 evoParam, int *evoTypeResult)
  {
      u16 targetSpecies = SPECIES_NONE;
+diff --git a/src/savedata.c b/src/savedata.c
+index ddbdda4f..b4e19d10 100644
+--- a/src/savedata.c
++++ b/src/savedata.c
+@@ -14,6 +14,11 @@
+ #include "system.h"
+ #include "unk_0209A74C.h"
+ #include "unk_0209AA74.h"
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++
++#include "save_player.h"
++#endif
+ 
+ static void SaveTable_Clear(SaveDataBody *body, const SavePageInfo *pageInfo);
+ static void SavePageInfo_Init(SavePageInfo *pageInfo);
+@@ -211,6 +216,9 @@ void SaveData_Clear(SaveData *saveData)
+     saveData->fullSaveRequired = TRUE;
+ 
+     SaveTable_Clear(&saveData->body, saveData->pageInfo);
++#ifdef SDK_PORT_3DS
++    NitroPort_CheatStateNew();
++#endif
+ }
+ 
+ BOOL SaveData_BackupExists(const SaveData *saveData)
+@@ -596,6 +604,12 @@ static BOOL SaveDataState_Load(SaveData *saveData)
+         saveData->pageInfo[i].checksum = CalcCRC16Checksum(SaveData_SaveTable(saveData, i), saveData->pageInfo[i].size);
+     }
+ 
++#ifdef SDK_PORT_3DS
++    {
++        const SaveBlockFooter *footer = SaveBlockFooter_Ptr(saveData, (u32)saveData->body.data, SAVE_BLOCK_ID_NORMAL);
++        NitroPort_CheatStateLoad(TrainerInfo_ID(SaveData_GetTrainerInfo(saveData)), footer->blockCounter, footer->checksum);
++    }
++#endif
+     return TRUE;
+ }
+ 
+@@ -604,6 +618,12 @@ static s32 SaveDataState_InitBlock(SaveData *saveData, int blockID, u8 sectorID)
+     const SaveBlockInfo *blockInfo = &saveData->blockInfo[blockID];
+ 
+     SaveBlockFooter_Set(saveData, (u32)saveData->body.data, blockID);
++#ifdef SDK_PORT_3DS
++    if (blockID == SAVE_BLOCK_ID_NORMAL) {
++        const SaveBlockFooter *footer = SaveBlockFooter_Ptr(saveData, (u32)saveData->body.data, SAVE_BLOCK_ID_NORMAL);
++        NitroPort_CheatStateSave(TrainerInfo_ID(SaveData_GetTrainerInfo(saveData)), footer->blockCounter, footer->checksum);
++    }
++#endif
+ 
+     u32 saveOffset = SaveData_SaveOffset(sectorID, blockInfo);
+     u8 *bodyOffset = saveData->body.data + blockInfo->offset;
 diff --git a/src/trainer_data.c b/src/trainer_data.c
 index 51ee0186..339545e9 100644
 --- a/src/trainer_data.c
