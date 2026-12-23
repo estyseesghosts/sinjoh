@@ -27,8 +27,7 @@ typedef struct {
 static char path[0x400] __attribute__((aligned(4)));
 static u32 args[0x100];
 
-static Result forward(void)
-{
+static Result forward(void) {
     struct stat st;
     s64 version;
     u64 self;
@@ -83,8 +82,7 @@ static Result forward(void)
     return r;
 }
 
-int main(void)
-{
+int main(void) {
     Result r = forward();
     if (R_SUCCEEDED(r)) {
         return 0;
@@ -94,7 +92,8 @@ int main(void)
     consoleInit(GFX_TOP, NULL);
     printf("Could not launch sdmc:" TARGET "\n"
            "Luma3DS and the SD-card program are required.\n"
-           "Error: %08lX\nPress START.\n", (unsigned long)r);
+           "Error: %08lX\nPress START.\n",
+           (unsigned long)r);
     while (aptMainLoop()) {
         hidScanInput();
         if (hidKeysDown() & KEY_START) {
