@@ -1,0 +1,101 @@
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 11:40:00 -0500
+Subject: [PATCH] Draw the sides of raised rock and snow blocks (SDK_PORT_3DS)
+
+The filler blocks around cities and routes are flat tops, up to 26 steps
+above the block beside them, with no face for the drop. The DS picture is too
+narrow to show it. The port's is not: west of Hearthome City the clear colour
+showed as a black wedge. Continue the block's own surface down its sides,
+with the texture its model has just used.
+---
+diff --git a/src/overlay005/land_data.c b/src/overlay005/land_data.c
+index e2f9db1..76af183 100644
+--- a/src/overlay005/land_data.c
++++ b/src/overlay005/land_data.c
+@@ -1202,6 +1202,74 @@ static void LandDataManager_QueueLazyLoadNextMapPair(const int trackedTargetMapM
+     }
+ }
+ 
++#ifdef SDK_PORT_3DS
++/* Filler blocks of bare rock or snow stand up to 26 steps above the block beside
++ * them, and the game has no face for the drop: the DS picture stopped short of
++ * it, the port's wide one shows the clear colour there. Continue the block's own
++ * surface down its sides. A block of one material leaves its texture, its light
++ * settings and its node's matrix current, so only the quads are sent. The camera
++ * looks north, so a north side is never seen. */
++#define BLOCK_SIDE_MIN_DROP 2
++#define BLOCK_HALF_WIDTH    FX16_CONST(4) /* 256 units, with the scale below */
++#define BLOCK_SIDE_SCALE    64
++
++static void DrawBlockSide(const int neighbourX, const int neighbourZ, const int altitude, const LandDataManager *landDataMan, const fx16 corners[2][2], const u32 normal)
++{
++    if (neighbourX < 0 || neighbourX >= landDataMan->mapMatrixWidth || neighbourZ < 0 || neighbourZ >= landDataMan->mapMatrixHeight) {
++        return;
++    }
++
++    const int drop = altitude - MapMatrix_GetAltitudeAtCoords(landDataMan->mapMatrix, MapMatrix_GetMatrixID(landDataMan->mapMatrix), neighbourX, neighbourZ, landDataMan->mapMatrixWidth);
++
++    if (drop < BLOCK_SIDE_MIN_DROP) {
++        return;
++    }
++
++    const int height = drop * (MAP_OBJECT_TILE_SIZE / FX32_ONE / 2);
++    const fx16 bottom = (fx16)(-height * FX32_ONE / BLOCK_SIDE_SCALE);
++    const u32 begin = GX_BEGIN_QUADS;
++
++    NNS_G3dGeBufferOP_N(G3OP_NORMAL, &normal, G3OP_NORMAL_NPARAMS);
++    NNS_G3dGeBufferOP_N(G3OP_BEGIN, &begin, G3OP_BEGIN_NPARAMS);
++
++    for (int i = 0; i < 4; i++) {
++        const int end = i == 1 || i == 2;
++        const int low = i == 1 || i == 0;
++        /* One texel a unit, in the 12.4 format. */
++        const u32 texCoord = (end ? 512 << 4 : 0) | ((u32)(low ? height << 4 : 0) << 16);
++        const u32 vertex[2] = {
++            (u16)corners[end][0] | ((u32)(u16)(low ? bottom : 0) << 16),
++            (u16)corners[end][1],
++        };
++
++        NNS_G3dGeBufferOP_N(G3OP_TEXCOORD, &texCoord, G3OP_TEXCOORD_NPARAMS);
++        NNS_G3dGeBufferOP_N(G3OP_VTX_16, vertex, G3OP_VTX_16_NPARAMS);
++    }
++
++    NNS_G3dGeBufferOP_N(G3OP_END, NULL, G3OP_END_NPARAMS);
++}
++
++static void DrawBlockSides(const int matrixIndex, const LandDataManager *landDataMan)
++{
++    static const fx16 east[2][2] = { { BLOCK_HALF_WIDTH, BLOCK_HALF_WIDTH }, { BLOCK_HALF_WIDTH, -BLOCK_HALF_WIDTH } };
++    static const fx16 west[2][2] = { { -BLOCK_HALF_WIDTH, -BLOCK_HALF_WIDTH }, { -BLOCK_HALF_WIDTH, BLOCK_HALF_WIDTH } };
++    static const fx16 south[2][2] = { { -BLOCK_HALF_WIDTH, BLOCK_HALF_WIDTH }, { BLOCK_HALF_WIDTH, BLOCK_HALF_WIDTH } };
++    const u32 scale[3] = { FX32_CONST(BLOCK_SIDE_SCALE), FX32_CONST(BLOCK_SIDE_SCALE), FX32_CONST(BLOCK_SIDE_SCALE) };
++    const int x = matrixIndex % landDataMan->mapMatrixWidth;
++    const int z = matrixIndex / landDataMan->mapMatrixWidth;
++    const int altitude = MapMatrix_GetAltitudeAtCoords(landDataMan->mapMatrix, MapMatrix_GetMatrixID(landDataMan->mapMatrix), x, z, landDataMan->mapMatrixWidth);
++
++    if (altitude < BLOCK_SIDE_MIN_DROP) {
++        return;
++    }
++
++    NNS_G3dGeBufferOP_N(G3OP_MTX_SCALE, scale, G3OP_MTX_SCALE_NPARAMS);
++    DrawBlockSide(x + 1, z, altitude, landDataMan, east, GX_PACK_NORMAL_PARAM(FX16_ONE - 8, 0, 0));
++    DrawBlockSide(x - 1, z, altitude, landDataMan, west, GX_PACK_NORMAL_PARAM(-FX16_ONE + 8, 0, 0));
++    DrawBlockSide(x, z + 1, altitude, landDataMan, south, GX_PACK_NORMAL_PARAM(0, 0, FX16_ONE - 8));
++}
++#endif
++
+ static void LandDataManager_RenderLoadedMap(const u8 index, const LandDataManager *landDataMan, ModelAttributes *const modelAttrs)
+ {
+     VecFx32 position = { 0, 0, 0 };
+@@ -1217,6 +1285,11 @@ static void LandDataManager_RenderLoadedMap(const u8 index, const LandDataManage
+         MtxFx33 rotationMatrix = { FX32_ONE, 0, 0, 0, FX32_ONE, 0, 0, 0, FX32_ONE };
+ 
+         Easy3D_DrawRenderObj(&landDataMan->loadedMaps[index]->mapRenderObj, &position, &rotationMatrix, &scale);
++#ifdef SDK_PORT_3DS
++        if (landDataMan->loadedMaps[index]->mapRenderObj.resMdl->info.numMat == 1) {
++            DrawBlockSides(landDataMan->loadedMaps[index]->mapMatrixIndex, landDataMan);
++        }
++#endif
+     }
+ 
+     if (landDataMan->loadedMaps[index]->valid == TRUE && landDataMan->loadedMaps[index]->mapPropManager != NULL) {
