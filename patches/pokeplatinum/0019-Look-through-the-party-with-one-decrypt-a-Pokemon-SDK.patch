@@ -1,0 +1,101 @@
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 11:30:00 -0500
+Subject: [PATCH] Look through the party with one decrypt a Pokemon
+ (SDK_PORT_3DS)
+
+The field asks every frame whether a party Pokemon knows Waterfall, and each
+of the five values it reads was a full decrypt, checksum and encrypt. Read
+them under one. The values and the bad-checksum flag are unchanged. The same
+as kohjoh's patch 2006.
+---
+diff --git a/include/pokemon.h b/include/pokemon.h
+index d0a00bd..a8b7276 100644
+--- a/include/pokemon.h
++++ b/include/pokemon.h
+@@ -156,6 +156,9 @@ void Pokemon_CalcStats(Pokemon *mon);
+  * @return The requested value
+  */
+ u32 Pokemon_GetValue(Pokemon *mon, enum PokemonDataParam param, void *dest);
++#ifdef SDK_PORT_3DS
++void Pokemon_GetValues(Pokemon *mon, const enum PokemonDataParam *params, u32 *values, int count);
++#endif
+ 
+ /**
+  * @brief Gets a value from a Pokemon, storing it in dest if neccessary
+diff --git a/src/pokemon.c b/src/pokemon.c
+index 2700366..fa61c95 100644
+--- a/src/pokemon.c
++++ b/src/pokemon.c
+@@ -671,6 +671,37 @@ u32 Pokemon_GetValue(Pokemon *mon, enum PokemonDataParam param, void *dest)
+     return result;
+ }
+ 
++#ifdef SDK_PORT_3DS
++/* Pokemon_GetValue for several plain values under one decrypt, checksum and
++ * re-encrypt. The values and the checksumFailed flag are those of one call per
++ * value: encrypting again restores the same bytes. */
++void Pokemon_GetValues(Pokemon *mon, const enum PokemonDataParam *params, u32 *values, int count)
++{
++    const BOOL encrypted = mon->box.partyDecrypted == FALSE;
++
++    if (encrypted) {
++        Pokemon_DecryptData(&mon->party, sizeof(PartyPokemon), mon->box.personality);
++        Pokemon_DecryptData(&mon->box.dataBlocks, sizeof(PokemonDataBlock) * 4, mon->box.checksum);
++
++        u16 checksum = Pokemon_GetDataChecksum(&mon->box.dataBlocks, sizeof(PokemonDataBlock) * 4);
++
++        if (checksum != mon->box.checksum) {
++            GF_ASSERT(checksum == mon->box.checksum);
++            mon->box.checksumFailed = TRUE;
++        }
++    }
++
++    for (int i = 0; i < count; i++) {
++        values[i] = Pokemon_GetDataInternal(mon, params[i], NULL);
++    }
++
++    if (encrypted) {
++        Pokemon_EncryptData(&mon->party, sizeof(PartyPokemon), mon->box.personality);
++        Pokemon_EncryptData(&mon->box.dataBlocks, sizeof(PokemonDataBlock) * 4, mon->box.checksum);
++    }
++}
++#endif
++
+ static u32 Pokemon_GetDataInternal(Pokemon *mon, enum PokemonDataParam param, void *dest)
+ {
+     u32 result = 0;
+diff --git a/src/unk_02054884.c b/src/unk_02054884.c
+index 344ecd2..e35622d 100644
+--- a/src/unk_02054884.c
++++ b/src/unk_02054884.c
+@@ -91,6 +91,22 @@ int Party_HasMonWithMove(Party *party, u16 moveID)
+     for (i = 0; i < partyCount; i++) {
+         Pokemon *mon = Party_GetPokemonBySlotIndex(party, i);
+ 
++#ifdef SDK_PORT_3DS
++        /* The field asks this every frame for Waterfall: read the egg flag and
++         * the four moves under one decrypt instead of up to five. */
++        static const enum PokemonDataParam params[5] = { MON_DATA_IS_EGG, MON_DATA_MOVE1, MON_DATA_MOVE2, MON_DATA_MOVE3, MON_DATA_MOVE4 };
++        u32 values[5];
++
++        Pokemon_GetValues(mon, params, values, 5);
++
++        if (values[0] != FALSE) {
++            continue;
++        }
++
++        if (values[1] == moveID || values[2] == moveID || values[3] == moveID || values[4] == moveID) {
++            return i;
++        }
++#else
+         if (Pokemon_GetValue(mon, MON_DATA_IS_EGG, NULL) != FALSE) {
+             continue;
+         }
+@@ -101,6 +117,7 @@ int Party_HasMonWithMove(Party *party, u16 moveID)
+             || Pokemon_GetValue(mon, MON_DATA_MOVE4, NULL) == moveID) {
+             return i;
+         }
++#endif
+     }
+ 
+     return PARTY_SLOT_NONE;
