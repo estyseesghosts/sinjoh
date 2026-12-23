@@ -1,0 +1,44 @@
+From 2e00602684f61ff107d8d882593984f5338ee4ec Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 05:13:32 -0500
+Subject: [PATCH 08/10] g3d: skip BTP texture and palette lookups that find
+ nothing
+
+SetTexParamaters_ and SetPlttParamaters_ dereference the lookup result without
+a check in release builds. A null result reads address 0, which is mapped on
+the DS and aborts on the 3DS. Under SDK_PORT_3DS leave the material result
+unchanged.
+
+From kohjoh NitroSystem 0307.
+---
+ libraries/g3d/src/anm/nsbtp.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/libraries/g3d/src/anm/nsbtp.c b/libraries/g3d/src/anm/nsbtp.c
+index 48e26ef..25d1282 100644
+--- a/libraries/g3d/src/anm/nsbtp.c
++++ b/libraries/g3d/src/anm/nsbtp.c
+@@ -39,6 +39,11 @@ static void SetTexParamaters_ (const NNSG3dResTex * pTex, const NNSG3dResName *
+     {
+ 
+         const NNSG3dResDictTexData * pData = NNS_G3dGetTexDataByName(pTex, pTexName);
++#ifdef SDK_PORT_3DS
++        if (pData == NULL) {
++            return; /* the DS reads address 0 here; the 3DS aborts */
++        }
++#endif
+         NNS_G3D_NULL_ASSERT(pData);
+ 
+         {
+@@ -83,6 +88,11 @@ static void SetPlttParamaters_ (const NNSG3dResTex * pTex, const NNSG3dResName *
+     {
+ 
+         const NNSG3dResDictPlttData * pPlttData = NNS_G3dGetPlttDataByName(pTex, pPlttName);
++#ifdef SDK_PORT_3DS
++        if (pPlttData == NULL) {
++            return; /* the DS reads address 0 here; the 3DS aborts */
++        }
++#endif
+         u16 plttBase = pPlttData->offset;
+         u16 vramOffset = (u16)(NNS_GfdGetTexKeyAddr(pTex->plttInfo.vramKey) >> NNS_GFD_TEXKEY_ADDR_SHIFT);
+ 

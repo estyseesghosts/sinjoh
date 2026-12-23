@@ -1,0 +1,68 @@
+From 65773fdd1e9ec4dceded0159c0a28ad66e5df9b2 Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 05:13:32 -0500
+Subject: [PATCH 07/10] g3d: batch the global state for the port and omit empty
+ FIFO transfers
+
+NNS_G3dGlbFlushP sends its 63 words as one command word followed by the
+parameters, which makes the port decode them in two pieces. When the command
+buffer is empty and no display list is in flight, pass them in one
+NitroPort_GxFifoWords call. NNS_G3dGeBufferOP_N also no longer starts a
+zero-length transfer for commands without parameters.
+
+From kohjoh NitroSystem 0306.
+---
+ libraries/g3d/src/gecom.c    |  5 ++++-
+ libraries/g3d/src/glbstate.c | 15 +++++++++++++++
+ 2 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/libraries/g3d/src/gecom.c b/libraries/g3d/src/gecom.c
+index b624632..21dc61a 100644
+--- a/libraries/g3d/src/gecom.c
++++ b/libraries/g3d/src/gecom.c
+@@ -150,8 +150,11 @@ void NNS_G3dGeBufferOP_N (u32 op, const u32 * args, u32 num)
+ 
+     #if defined(SDK_PORT_3DS)
+     NitroPort_GxFifoWord(op);
++    if (num > 0) {
++        sendNB(args, (void *)&reg_G3X_GXFIFO, num << 2);
++    }
+     #else
+     reg_G3X_GXFIFO = op;
+-    #endif
+     sendNB(args, (void *)&reg_G3X_GXFIFO, num << 2);
++    #endif
+ }
+diff --git a/libraries/g3d/src/glbstate.c b/libraries/g3d/src/glbstate.c
+index 676f212..f0b64db 100644
+--- a/libraries/g3d/src/glbstate.c
++++ b/libraries/g3d/src/glbstate.c
+@@ -1,5 +1,9 @@
+ #include <nnsys/g3d/glbstate.h>
+ #include <nnsys/g3d/gecom.h>
++#ifdef SDK_PORT_3DS
++#include <stddef.h>
++extern void NitroPort_GxFifoWords(const u32 *words, size_t count);
++#endif
+ 
+ void NNS_G3dGlbInit (void)
+ {
+@@ -105,7 +109,18 @@ void NNS_G3dGlbFlushP (void)
+                                        (G3OP_MTX_SCALE << 8) |
+                                        (G3OP_TEXIMAGE_PARAM << 16)));
+ 
++#ifdef SDK_PORT_3DS
++    /* Keep the first command word with its parameters, so the port decodes
++     * the whole global state in one call. With earlier words buffered or a
++     * display list in flight, take the library's path to keep the order. */
++    if (NNS_G3dGeIsImmOK()) {
++        NitroPort_GxFifoWords((const u32 *)&NNS_G3dGlb.cmd0, sz);
++    } else {
++        NNS_G3dGeBufferData_N((u32 *)&NNS_G3dGlb.cmd0, sz);
++    }
++#else
+     NNS_G3dGeBufferData_N((u32 *)&NNS_G3dGlb.cmd0, sz);
++#endif
+ 
+     NNS_G3dGlb.flag &= ~NNS_G3D_GLB_FLAG_FLUSH_WVP;
+     NNS_G3dGlb.flag &= ~NNS_G3D_GLB_FLAG_FLUSH_VP;

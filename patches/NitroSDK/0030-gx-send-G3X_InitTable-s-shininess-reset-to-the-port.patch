@@ -1,0 +1,30 @@
+From 4c575231b5efc2acc7fc74c8dd87ffe1b05c9216 Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 05:13:32 -0500
+Subject: [PATCH 30/31] gx: send G3X_InitTable's shininess reset to the port
+
+G3X_InitTable stores 32 SHININESS words to the DS command register, which the
+port does not see. Under SDK_PORT_3DS they go through NitroPort_GxDirectWrite.
+
+From kohjoh NitroSDK 0606. G3X_Init, G3X_Reset and the matrix stack resets use
+the G3 inlines here, which 0024 forwards.
+---
+ libraries/gx/src/g3x.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/libraries/gx/src/g3x.c b/libraries/gx/src/g3x.c
+index 882efff..8737872 100644
+--- a/libraries/gx/src/g3x.c
++++ b/libraries/gx/src/g3x.c
+@@ -273,7 +273,11 @@ void G3X_InitTable (void)
+ 	}
+ 
+ 	for (i = 0; i < 32; ++i) {
++#ifdef SDK_PORT_3DS
++		NitroPort_GxDirectWrite(G3OP_SHININESS, 0);
++#else
+ 		reg_G3_SHININESS = 0;
++#endif
+ 	}
+ }
+ 

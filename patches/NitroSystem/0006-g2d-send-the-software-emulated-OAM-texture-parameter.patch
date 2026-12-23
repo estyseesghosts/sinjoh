@@ -1,0 +1,74 @@
+From dfcd8349852c3339aa54adcbad386ed58488eb1c Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 05:13:32 -0500
+Subject: [PATCH 06/10] g2d: send the software-emulated OAM texture parameter
+ to the port
+
+g2d_OamSoftwareSpriteDraw.c stores TEXIMAGE_PARAM straight to the DS command
+register. On the 3DS that address is ordinary memory, so the quad was drawn
+with whatever texture was set before. Under SDK_PORT_3DS both stores go
+through NitroPort_GxDirectWrite.
+
+From kohjoh NitroSystem 0304. The rest of that patch (software sprites, the
+renderer's 3D surface) already uses the G3 inlines here, which NitroSDK 0024
+forwards.
+---
+ libraries/g2d/src/g2d_OamSoftwareSpriteDraw.c | 24 +++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/libraries/g2d/src/g2d_OamSoftwareSpriteDraw.c b/libraries/g2d/src/g2d_OamSoftwareSpriteDraw.c
+index f1998ec..9127f16 100644
+--- a/libraries/g2d/src/g2d_OamSoftwareSpriteDraw.c
++++ b/libraries/g2d/src/g2d_OamSoftwareSpriteDraw.c
+@@ -238,6 +238,17 @@ static NNS_G2D_INLINE void SetTextureParamsFor3DDirect1DMap_ (const NNSG2dImageA
+ 
+         NNS_G2D_ASSERT(pTexImageAttr->mappingType != GX_OBJVRAMMODE_CHAR_2D);
+ 
++#ifdef SDK_PORT_3DS
++        NitroPort_GxDirectWrite(G3OP_TEXIMAGE_PARAM,
++            GX_PACK_TEXIMAGE_PARAM(pTexImageAttr->fmt,
++                                     GX_TEXGEN_TEXCOORD,
++                                     gxTexSizeSTbl[shapeBit][sizeBit],
++                                     gxTexSizeTTbl[shapeBit][sizeBit],
++                                     GX_TEXREPEAT_NONE,
++                                     GX_TEXFLIP_NONE,
++                                     pTexImageAttr->plttUse,
++                                     texBaseAddr + (charName << shiftBit)));
++#else
+         reg_G3_TEXIMAGE_PARAM
+             = GX_PACK_TEXIMAGE_PARAM(pTexImageAttr->fmt,
+                                      GX_TEXGEN_TEXCOORD,
+@@ -247,6 +258,7 @@ static NNS_G2D_INLINE void SetTextureParamsFor3DDirect1DMap_ (const NNSG2dImageA
+                                      GX_TEXFLIP_NONE,
+                                      pTexImageAttr->plttUse,
+                                      texBaseAddr + (charName << shiftBit));
++#endif
+ 
+     }
+ }
+@@ -256,6 +268,17 @@ static NNS_G2D_INLINE void SetTextureParamsFor3DDirect2DMap_ (const NNSG2dImageA
+     NNS_G2D_NULL_ASSERT(pTexImageAttr);
+     {
+ 
++#ifdef SDK_PORT_3DS
++        NitroPort_GxDirectWrite(G3OP_TEXIMAGE_PARAM,
++            GX_PACK_TEXIMAGE_PARAM(pTexImageAttr->fmt,
++                                     GX_TEXGEN_TEXCOORD,
++                                     pTexImageAttr->sizeS,
++                                     pTexImageAttr->sizeT,
++                                     GX_TEXREPEAT_NONE,
++                                     GX_TEXFLIP_NONE,
++                                     pTexImageAttr->plttUse,
++                                     texBaseAddr));
++#else
+         reg_G3_TEXIMAGE_PARAM
+             = GX_PACK_TEXIMAGE_PARAM(pTexImageAttr->fmt,
+                                      GX_TEXGEN_TEXCOORD,
+@@ -265,6 +288,7 @@ static NNS_G2D_INLINE void SetTextureParamsFor3DDirect2DMap_ (const NNSG2dImageA
+                                      GX_TEXFLIP_NONE,
+                                      pTexImageAttr->plttUse,
+                                      texBaseAddr);
++#endif
+     }
+ }
+ 

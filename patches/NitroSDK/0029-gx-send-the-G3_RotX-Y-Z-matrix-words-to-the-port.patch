@@ -1,0 +1,112 @@
+From 1c6cf507a7bd88319999d6272599dcde6b6ad3e8 Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 05:13:32 -0500
+Subject: [PATCH 29/31] gx: send the G3_RotX/Y/Z matrix words to the port
+
+The rotations store their nine MTX_MULT_3x3 words through a pointer to the DS
+command register, which is ordinary memory on the 3DS, so sprite rotations
+were lost. Under SDK_PORT_3DS they go through NitroPort_GxDirectWrite.
+
+From kohjoh NitroSDK 0605. Its ortho and look-at half needs nothing here: both
+use G3_MtxMode and G3_LoadMtx, which 0024 forwards.
+---
+ libraries/gx/src/g3_util.c | 42 ++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 42 insertions(+)
+
+diff --git a/libraries/gx/src/g3_util.c b/libraries/gx/src/g3_util.c
+index a06b4a2..00f3e00 100644
+--- a/libraries/gx/src/g3_util.c
++++ b/libraries/gx/src/g3_util.c
+@@ -75,11 +75,24 @@ void G3i_LookAt_ (const VecFx32 *camPos, const VecFx32 *camUp, const VecFx32 *ta
+ 
+ void G3_RotX (fx32 s, fx32 c)
+ {
++#ifndef SDK_PORT_3DS
+ 	vs32 *p = (vs32 *)&reg_G3_MTX_MULT_3x3;
++#endif
+ 
+ 	SDK_MINMAX_ASSERT(s, -FX32_ONE, FX32_ONE);
+ 	SDK_MINMAX_ASSERT(c, -FX32_ONE, FX32_ONE);
+ 
++#ifdef SDK_PORT_3DS
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)(FX32_ONE));
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)c);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)s);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)(-s));
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)c);
++#else
+ 	*p = FX32_ONE;
+ 	*p = 0;
+ 	*p = 0;
+@@ -89,15 +102,29 @@ void G3_RotX (fx32 s, fx32 c)
+ 	*p = 0;
+ 	*p = -s;
+ 	*p = c;
++#endif
+ }
+ 
+ void G3_RotY (fx32 s, fx32 c)
+ {
++#ifndef SDK_PORT_3DS
+ 	vs32 *p = (vs32 *)&reg_G3_MTX_MULT_3x3;
++#endif
+ 
+ 	SDK_MINMAX_ASSERT(s, -FX32_ONE, FX32_ONE);
+ 	SDK_MINMAX_ASSERT(c, -FX32_ONE, FX32_ONE);
+ 
++#ifdef SDK_PORT_3DS
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)c);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)(-s));
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)(FX32_ONE));
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)s);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)c);
++#else
+ 	*p = c;
+ 	*p = 0;
+ 	*p = -s;
+@@ -107,15 +134,29 @@ void G3_RotY (fx32 s, fx32 c)
+ 	*p = s;
+ 	*p = 0;
+ 	*p = c;
++#endif
+ }
+ 
+ void G3_RotZ (fx32 s, fx32 c)
+ {
++#ifndef SDK_PORT_3DS
+ 	vs32 *p = (vs32 *)&reg_G3_MTX_MULT_3x3;
++#endif
+ 
+ 	SDK_MINMAX_ASSERT(s, -FX32_ONE, FX32_ONE);
+ 	SDK_MINMAX_ASSERT(c, -FX32_ONE, FX32_ONE);
+ 
++#ifdef SDK_PORT_3DS
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)c);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)s);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)(-s));
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)c);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)0);
++	NitroPort_GxDirectWrite(G3OP_MTX_MULT_3x3, (u32)(FX32_ONE));
++#else
+ 	*p = c;
+ 	*p = s;
+ 	*p = 0;
+@@ -125,6 +166,7 @@ void G3_RotZ (fx32 s, fx32 c)
+ 	*p = 0;
+ 	*p = 0;
+ 	*p = FX32_ONE;
++#endif
+ }
+ 
+ void G3_LoadTexMtxTexCoord (const MtxFx44 *mtx)
