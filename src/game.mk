@@ -408,7 +408,7 @@ $(PROGRAM_ELF): $(ENGINE_DS_OBJS) $(ENGINE_CTR_OBJS) $(SHADER_OBJS) $(WIDEART_O)
 	    -L$(DEVKITPRO)/portlibs/3ds/lib \
 	    -Wl,--undefined=kj_game_main -Wl,--undefined=NitroMain \
 	    -Wl,--no-enum-size-warning -Wl,--gc-sections \
-	    -Wl,--wrap=ErrorHandling_AssertFail -Wl,--wrap=GPUCMD_Add \
+	    -Wl,--wrap=ErrorHandling_AssertFail -Wl,--wrap=GPUCMD_Add -Wl,--wrap=C3D_UpdateUniforms \
     -Wl,-Map,$(OUT)/$(PROGRAM_NAME).map \
 	    @$(OUT)/link.rsp.win $(OUT)/gen/overlay_table.o \
 	    -Wl,--start-group $(LIBNNS) $(LIBNITRO) -Wl,--end-group \
