@@ -1,5 +1,19 @@
 # Status
 
+2026-12-23: sinjoh now runs on [pndse](https://github.com/estyseesghosts/pndse),
+the engine it shares with kohjoh, copied into `engine/` and pinned by
+`engine.lock`. It replaces sinjoh's own, older copy, so sinjoh gets kohjoh's
+performance work and its `field_scale` setting. Platinum's library patches
+0006-0011 (NitroSystem), 0029-0030 (NitroSDK) and game patches 0017-0018 tell
+the engine what kohjoh's do: freed memory, display lists inside models, direct
+geometry writes and whole box tests. NitroSDK 0029 is also a correction:
+`G3_RotX`, `G3_RotY` and `G3_RotZ` never reached the engine before.
+
+`python engine/tools/xtask check` runs every check. The release and debug
+programs build. **Not booted yet**, in an emulator or on a console: this
+machine has no Platinum data. The hot-code link order is also still missing,
+because it needs a recorded run.
+
 2026-11-18: scripted-input handoff, transparent-tile invalidation and the
 blend-pass ordering were repaired. Release and profile builds and the native
 checks passed. A LOTUS retest converted a locally wrapped packed save with an

@@ -6,7 +6,7 @@ where. Game data is never imported.
 ## Engine: pndse
 
 `engine/` is a copy of [estyseesghosts/pndse](https://github.com/estyseesghosts/pndse),
-GPL-3.0, at the commit pinned in `upstream.lock`. pndse is the engine
+GPL-3.0, at the commit in `engine.lock`. pndse is the engine
 [kohjoh](https://github.com/estyseesghosts/kohjoh) and sinjoh share; its own
 `PROVENANCE.md` names its sources. The copy is not edited here.
 
