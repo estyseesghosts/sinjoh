@@ -78,6 +78,30 @@ Never share the `.pak` files: they contain your game's data. `sinjoh-platinum-db
 is the measurement build (perf counters on); it is slower and only useful for
 profiling.
 
+## Cheats
+
+Create `sdmc:/3ds/sinjoh/cheats/cheats.txt` and turn on what you want, one per
+line. Without the file, or with a line missing, the game plays as the original.
+It is read once at startup.
+
+```
+# on or off
+hm_without_move = on
+type_hints = on
+```
+
+| Name | What it does |
+| ---- | ------------ |
+| `hm_without_move` | HMs work without being taught, once you have the HM and its badge. Fly and Defog are in the party menu. |
+| `type_hints` | In battle, marks each move after its PP: ↑ super effective, → normal, ↓ not very effective, × no effect. Only against species you have caught, and only by type: abilities can still surprise you. |
+| `fast_text` | Prints a whole page of text at once. |
+| `fast_hp_bars` | HP and Exp. bars move four times as fast. |
+| `fast_heal` | Shortens the Pokémon Center's healing scene. |
+| `always_run` | Runs without holding B; hold B to walk. You still need the Running Shoes. |
+| `walk_through_walls` | Walks through anything on foot. You can leave the map: save first. |
+| `no_low_hp_beep` | Silences the low-HP alarm. |
+| `set_mode` | Always answers as the "Set" battle style: no offer to switch. |
+
 ## Layout
 
 ```

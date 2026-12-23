@@ -7,6 +7,7 @@
 #include "kj_port.h"
 
 #include "game/kj_port_hooks.h"
+#include "graphics/layout/side_rules.h"
 #include "kj_layouts.h"
 
 #include <nitro.h>
@@ -32,6 +33,12 @@ void kj_layouts_for(uint32_t screen_id, kj_screen_state *state) {
     (void)screen_id;
     memset(state->rows, 0, sizeof(state->rows));
     memset(state->row_count, 0, sizeof(state->row_count));
+}
+
+/* The sides come from the pictures in wideart/ and from the edge tiles. */
+const kj_side_rule *kj_side_rules(uint32_t *count) {
+    *count = 0;
+    return NULL;
 }
 
 /* A failed GF_ASSERT in the game. The DS build ignores most of them; the

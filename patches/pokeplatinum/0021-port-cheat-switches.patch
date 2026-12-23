@@ -1,0 +1,640 @@
+From: terezi <jules@foxtails.me>
+Date: Wed, 23 Dec 2026 13:44:15 -0500
+Subject: [PATCH] Answer the port's cheat switches (SDK_PORT_3DS)
+
+The engine reads cheats.txt once and the game asks it about each switch where
+the matching rule is decided. With no file every answer is no, and the code
+below behaves as the original.
+
+An HM nobody has been taught goes to the first Pokemon that could learn it, or
+else the first that is not an egg, once its item is in the bag. Badges are
+checked as before. Type hints use the type chart alone, and only for species
+the player has caught.
+---
+diff --git a/include/unk_02054884.h b/include/unk_02054884.h
+index 54b1c04c..93b24cbd 100644
+--- a/include/unk_02054884.h
++++ b/include/unk_02054884.h
+@@ -10,6 +10,9 @@ BOOL Pokemon_GiveMonFromScript(enum HeapID heapID, SaveData *saveData, u16 speci
+ BOOL sub_02054930(int unused, SaveData *saveData, u16 param2, u8 param3, int param4, int param5);
+ void Party_ResetMonMoveSlot(Party *party, int partySlot, int moveSlot, u16 moveID);
+ int Party_HasMonWithMove(Party *party, u16 moveID);
++/* The same, but with the port's hm_without_move cheat a Pokemon that doesn't
++ * know the move can stand in. PARTY_SLOT_NONE when nobody can use it. */
++int Party_FindMonForFieldMove(SaveData *saveData, u16 moveID);
+ int Party_AliveMonsCount(const Party *party);
+ Pokemon *Party_FindFirstEligibleBattler(const Party *party);
+ Pokemon *Party_FindFirstHatchedMon(const Party *party);
+diff --git a/src/applications/party_menu/main.c b/src/applications/party_menu/main.c
+index 039bc375..00d552ac 100644
+--- a/src/applications/party_menu/main.c
++++ b/src/applications/party_menu/main.c
+@@ -68,6 +68,12 @@
+ #include "res/graphics/party_menu/party_menu_graphics.naix"
+ #include "res/text/bank/party_menu.h"
+ 
++#ifdef SDK_PORT_3DS
++#include "field/field_system.h"
++
++#include "unk_02054884.h"
++#endif
++
+ FS_EXTERN_OVERLAY(party_menu_form_change);
+ 
+ typedef struct MemberPanelTemplate {
+@@ -1816,6 +1822,25 @@ static u8 GetContextMenuEntriesForPartyMon(PartyMenuApplication *application, u8
+                 }
+             }
+ 
++#ifdef SDK_PORT_3DS
++            /* Every other HM is used by facing something. These two need their
++             * entries here: they go to the Pokemon that stands in for them. */
++            static const u16 menuMoves[] = { MOVE_FLY, MOVE_DEFOG };
++
++            for (i = 0; i < NELEMS(menuMoves); i++) {
++                move = menuMoves[i];
++
++                if (fieldMoveIndex < LEARNED_MOVES_MAX
++                    && Party_HasMonWithMove(application->partyMenu->party, move) == PARTY_SLOT_NONE
++                    && Party_FindMonForFieldMove(application->partyMenu->fieldSystem->saveData, move) == application->currPartySlot) {
++                    menuEntriesBuffer[count] = GetFieldMoveIndex(move);
++                    count++;
++                    PartyMenu_SetKnownFieldMove(application, move, fieldMoveIndex);
++                    fieldMoveIndex++;
++                }
++            }
++#endif
++
+             menuEntriesBuffer[count] = 0;
+             count++;
+ 
+diff --git a/src/battle/battle_main.c b/src/battle/battle_main.c
+index dc92931e..571c6d56 100644
+--- a/src/battle/battle_main.c
++++ b/src/battle/battle_main.c
+@@ -90,6 +90,10 @@
+ 
+ #include "res/text/bank/battle_strings.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ FS_EXTERN_OVERLAY(overlay10);
+ FS_EXTERN_OVERLAY(overlay11);
+ FS_EXTERN_OVERLAY(battle_anim);
+@@ -1560,6 +1564,12 @@ static void SysTask_UpdateRedHPSound(SysTask *task, void *inBattleSys)
+         }
+     }
+ 
++#ifdef SDK_PORT_3DS
++    if (NitroPort_Cheat(NITRO_PORT_CHEAT_NO_LOW_HP_BEEP)) {
++        flags = 0;
++    }
++#endif
++
+     if (flags && BattleSystem_GetRedHPSoundFlag(battleSys) == FALSE) {
+         Sound_PlayEffect(SEQ_SE_DP_HINSI_sseq);
+         BattleSystem_SetRedHPSoundFlag(battleSys, 1);
+diff --git a/src/battle/battle_subscreen.c b/src/battle/battle_subscreen.c
+index c6326add..661f3159 100644
+--- a/src/battle/battle_subscreen.c
++++ b/src/battle/battle_subscreen.c
+@@ -52,6 +52,13 @@
+ 
+ #include "res/text/bank/battle_strings.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++
++#include "battle/battle_lib.h"
++#include "pokedex.h"
++#endif
++
+ static void *BattleSubscreen_Alloc(void);
+ static void BattleSubscreen_OpenActionMenu(BattleSubscreen *btlSubscreen, int unused1, int unused2);
+ static void BattleSubscreen_DrawActionMenu(BattleSubscreen *btlSubscreen, int unused1, int unused2);
+@@ -1580,8 +1587,15 @@ static void BattleSubscreen_DrawMoveSelectMenu(BattleSubscreen *btlSubscreen, in
+ 
+     for (i = 0; i < LEARNED_MOVES_MAX; i++) {
+         textColor = GetPPTextColor(moveData->currPP[i], moveData->maxPP[i]);
++#ifdef SDK_PORT_3DS
++        // Make room for the hint after the PP.
++        int hintRoom = NitroPort_Cheat(NITRO_PORT_CHEAT_TYPE_HINTS) ? 5 : 0;
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[9 + i], NULL, FONT_SYSTEM, textColor, 4, 20023, sMoveSlotPPCountPositions[i][0] - hintRoom, sMoveSlotPPCountPositions[i][1], 0, &moveDisplayData->ppCountWindows[i]);
++        BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[5 + i], NULL, FONT_SYSTEM, textColor, 4, 20023, sMoveSlotPPLabelPositions[i][0] - hintRoom, sMoveSlotPPLabelPositions[i][1], 0, &moveDisplayData->ppLabelWindows[i]);
++#else
+         BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[9 + i], NULL, FONT_SYSTEM, textColor, 4, 20023, sMoveSlotPPCountPositions[i][0], sMoveSlotPPCountPositions[i][1], 0, &moveDisplayData->ppCountWindows[i]);
+         BattleSubscreen_NewFontOAM(btlSubscreen, &btlSubscreen->fontOAMEntry[5 + i], NULL, FONT_SYSTEM, textColor, 4, 20023, sMoveSlotPPLabelPositions[i][0], sMoveSlotPPLabelPositions[i][1], 0, &moveDisplayData->ppLabelWindows[i]);
++#endif
+     }
+ 
+     String *cancelMsg = MessageLoader_GetNewString(msgLoader, BattleStrings_Text_Cancel2);
+@@ -2361,6 +2375,85 @@ static void FreeMoveDisplayData(BattleSubscreen *btlSubscreen)
+     }
+ }
+ 
++#ifdef SDK_PORT_3DS
++// The marks of the port's type_hints cheat, in the game's own character set.
++#define HINT_NONE               0
++#define HINT_SUPER_EFFECTIVE    0x011C // up arrow
++#define HINT_EFFECTIVE          0x011E // right arrow
++#define HINT_NOT_VERY_EFFECTIVE 0x011D // down arrow
++#define HINT_NO_EFFECT          0x0176 // cross
++
++static BOOL MoveHasTypeHint(u16 move)
++{
++    switch (move) {
++    case MOVE_HIDDEN_POWER: // the button doesn't show the real type of these
++    case MOVE_JUDGMENT:
++    case MOVE_NATURAL_GIFT:
++    case MOVE_WEATHER_BALL:
++    case MOVE_STRUGGLE:
++    case MOVE_NONE:
++        return FALSE;
++    }
++    return MoveTable_LoadParam(move, MOVEATTRIBUTE_POWER) != 0;
++}
++
++// What the type chart alone says about a move against one foe. The foe's
++// ability and item stay secret, so Levitate can still surprise.
++static u16 GetHintAgainst(BattleContext *battleCtx, int attacker, int foe, u16 move)
++{
++    u32 status = 0;
++
++    BattleSystem_CalcEffectiveness(battleCtx, move, 0, BattleMon_Get(battleCtx, attacker, BATTLEMON_ABILITY, NULL), ABILITY_NONE, HOLD_EFFECT_NONE, BattleMon_Get(battleCtx, foe, BATTLEMON_TYPE_1, NULL), BattleMon_Get(battleCtx, foe, BATTLEMON_TYPE_2, NULL), &status);
++    if (status & MOVE_STATUS_INEFFECTIVE) {
++        return HINT_NO_EFFECT;
++    }
++    if (MoveTable_LoadParam(move, MOVEATTRIBUTE_POWER) == 1) {
++        return HINT_NONE; // fixed damage and one-hit KOs: only an immunity counts
++    }
++    if (status & MOVE_STATUS_SUPER_EFFECTIVE) {
++        return HINT_SUPER_EFFECTIVE;
++    }
++    return status & MOVE_STATUS_NOT_VERY_EFFECTIVE ? HINT_NOT_VERY_EFFECTIVE : HINT_EFFECTIVE;
++}
++
++// The mark for a move's button, once every foe standing is a species the player
++// has caught. With two foes it is shown only when it is true of both.
++static u16 GetMoveHint(BattleSubscreen *btlSubscreen, int battlerType, u16 move)
++{
++    BattleSystem *battleSys = btlSubscreen->battleSys;
++    BattleContext *battleCtx = BattleSystem_GetBattleContext(battleSys);
++    int attacker = -1;
++    u16 hint = HINT_NONE;
++
++    if (!NitroPort_Cheat(NITRO_PORT_CHEAT_TYPE_HINTS) || (BattleSystem_GetBattleType(battleSys) & (BATTLE_TYPE_LINK | BATTLE_TYPE_FRONTIER)) || (BattleSystem_GetBattleStatusMask(battleSys) & BATTLE_STATUS_RECORDING) || !MoveHasTypeHint(move)) {
++        return HINT_NONE;
++    }
++    for (int i = 0; i < BattleSystem_GetMaxBattlers(battleSys); i++) {
++        if (BattleSystem_GetBattlerType(battleSys, i) == battlerType) {
++            attacker = i;
++        }
++    }
++    if (attacker < 0) {
++        return HINT_NONE;
++    }
++    for (int i = 0; i < BattleSystem_GetMaxBattlers(battleSys); i++) {
++        if (BattleSystem_GetBattlerSide(battleSys, i) == BattleSystem_GetBattlerSide(battleSys, attacker) || battleCtx->battleMons[i].curHP == 0) {
++            continue;
++        }
++        if (!Pokedex_HasCaughtSpecies(BattleSystem_GetPokedex(battleSys), battleCtx->battleMons[i].species)) {
++            return HINT_NONE;
++        }
++
++        u16 against = GetHintAgainst(battleCtx, attacker, i, move);
++        if (against == HINT_NONE || (hint != HINT_NONE && against != hint)) {
++            return HINT_NONE;
++        }
++        hint = against;
++    }
++    return hint;
++}
++#endif
++
+ void BattleSubscreen_UpdateMoveDisplay(BattleSubscreen *btlSubscreen, int battlerSlot, const MoveDisplayInfo *moveDisplayInfo)
+ {
+     MoveDisplayData *moveDisplayData;
+@@ -2398,9 +2491,21 @@ void BattleSubscreen_UpdateMoveDisplay(BattleSubscreen *btlSubscreen, int battle
+             StringTemplate_SetNumber(strTemplate, 1, moveDisplayInfo->maxPP[i], 2, 1, 0);
+             StringTemplate_Format(strTemplate, ppCountMsg, curPPOutOfMaxPPMsg);
+ 
++#ifdef SDK_PORT_3DS
++            u16 hint = GetMoveHint(btlSubscreen, battlerSlot, moveDisplayInfo->move[i]);
++
++            if (hint != HINT_NONE) {
++                String_AppendChar(ppCountMsg, hint);
++            }
++#endif
++
+             ppTextColor = GetPPTextColor(moveDisplayInfo->curPP[i], moveDisplayInfo->maxPP[i]);
+ 
+-            if (!moveDisplayData->ppCountWindows[i].window.pixels || moveDisplayInfo->move[i] != moveDisplayData->moveDisplayInfo.move[i] || moveDisplayInfo->curPP[i] != moveDisplayData->moveDisplayInfo.curPP[i]) {
++            if (!moveDisplayData->ppCountWindows[i].window.pixels || moveDisplayInfo->move[i] != moveDisplayData->moveDisplayInfo.move[i] || moveDisplayInfo->curPP[i] != moveDisplayData->moveDisplayInfo.curPP[i]
++#ifdef SDK_PORT_3DS
++                || NitroPort_Cheat(NITRO_PORT_CHEAT_TYPE_HINTS) /* the foe may have changed */
++#endif
++            ) {
+                 PrepareTextWindow(btlSubscreen, ppCountMsg, FONT_SYSTEM, &moveDisplayData->ppCountWindows[i], ppTextColor);
+             }
+ 
+diff --git a/src/battle/battle_system.c b/src/battle/battle_system.c
+index 808d7c0d..37d8cebe 100644
+--- a/src/battle/battle_system.c
++++ b/src/battle/battle_system.c
+@@ -70,6 +70,10 @@
+ #include "tv_segment.h"
+ #include "unk_0202F1D4.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ static void BattleMessage_CheckSide(BattleSystem *battleSys, BattleMessage *battleMsg);
+ static void BattleMessage_FillFormatBuffers(BattleSystem *battleSys, BattleMessage *battleMsg);
+ static void BattleMessage_Format(BattleSystem *battleSys, MessageLoader *msgLoader, BattleMessage *battleMsg);
+@@ -904,6 +908,12 @@ u8 BattleSystem_GetTextSpeed(BattleSystem *battleSys)
+ 
+ int BattleSystem_GetBattleStyle(BattleSystem *battleSys)
+ {
++#ifdef SDK_PORT_3DS
++    if (NitroPort_Cheat(NITRO_PORT_CHEAT_SET_MODE)) {
++        return OPTIONS_BATTLE_STYLE_SET;
++    }
++#endif
++
+     return Options_BattleStyle(battleSys->options);
+ }
+ 
+diff --git a/src/battle/healthbox.c b/src/battle/healthbox.c
+index 67dc63fd..80179668 100644
+--- a/src/battle/healthbox.c
++++ b/src/battle/healthbox.c
+@@ -183,6 +183,9 @@ static const SpriteTemplate *HealthBox_ArrowSpriteTemplate(u8 type);
+ static void Healthbox_Task_Scroll(SysTask *task, void *data);
+ static void Healthbox_Task_LevelUpFlashAnimation(SysTask *task, void *param1);
+ #ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++#ifdef SDK_PORT_3DS
+ // A header declares this non-static; GCC rejects static after that.
+ void Healthbox_StartBobAnimation(HealthBox *healthbox);
+ #else
+@@ -1521,8 +1524,23 @@ static s32 UpdateGauge(s32 max, s32 cur, s32 diff, s32 *temp, u8 size, u16 fillO
+         }
+     }
+ 
++#ifdef SDK_PORT_3DS
++    int pixelsPerFrame = 1;
++
++    if (NitroPort_Cheat(NITRO_PORT_CHEAT_FAST_HP_BARS)) {
++        pixelsPerFrame = 4;
++
++        if (fillOffset < max * pixelsPerFrame / corrected) {
++            fillOffset = max * pixelsPerFrame / corrected;
++        }
++    }
++#endif
++
+     if (max < corrected) {
+         ratio = max * 0x100 / corrected;
++#ifdef SDK_PORT_3DS
++        ratio *= pixelsPerFrame;
++#endif
+ 
+         if (diff < 0) {
+             *temp += ratio;
+diff --git a/src/overlay005/field_control.c b/src/overlay005/field_control.c
+index 60e67e7d..bc462f9d 100644
+--- a/src/overlay005/field_control.c
++++ b/src/overlay005/field_control.c
+@@ -235,7 +235,7 @@ BOOL FieldInput_Process(const FieldInput *input, FieldSystem *fieldSystem)
+             playerEvent |= PLAYER_EVENT_USED_STRENGTH;
+         }
+ 
+-        if (Party_HasMonWithMove(SaveData_GetParty(fieldSystem->saveData), MOVE_WATERFALL) != PARTY_SLOT_NONE) {
++        if (Party_FindMonForFieldMove(fieldSystem->saveData, MOVE_WATERFALL) != PARTY_SLOT_NONE) {
+             playerEvent |= PLAYER_EVENT_USED_WATERFALL;
+         }
+ 
+@@ -722,7 +722,7 @@ u16 Field_TileBehaviorToScript(FieldSystem *fieldSystem, u8 behavior)
+         u32 distortionBehavior = PlayerAvatar_GetDistortionCurrTileBehaviour(fieldSystem->playerAvatar);
+ 
+         if (PlayerAvatar_CanUseSurf(fieldSystem->playerAvatar, distortionBehavior, behavior) && TrainerInfo_HasBadge(info, 3)) {
+-            if (Party_HasMonWithMove(SaveData_GetParty(fieldSystem->saveData), MOVE_SURF) != PARTY_SLOT_NONE) {
++            if (Party_FindMonForFieldMove(fieldSystem->saveData, MOVE_SURF) != PARTY_SLOT_NONE) {
+                 return SCRIPT_ID(FIELD_MOVES, 4);
+             }
+         }
+diff --git a/src/overlay006/healing_machine_animation/pokecenter.c b/src/overlay006/healing_machine_animation/pokecenter.c
+index 5ab002db..296d3f66 100644
+--- a/src/overlay006/healing_machine_animation/pokecenter.c
++++ b/src/overlay006/healing_machine_animation/pokecenter.c
+@@ -18,6 +18,10 @@
+ 
+ #include "res/field/props/models/prop_models.naix"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ typedef struct PokecenterHealingAnimation {
+     VecFx32 position;
+     u8 pokeballCount;
+@@ -118,7 +122,11 @@ static BOOL FieldTask_PlayHealingAnimation_Pokecenter(FieldTask *param0)
+         break;
+     }
+     case HEALING_MACHINE_ANIMATION_STATE_WAIT_FOR_POKEBALL:
++#ifdef SDK_PORT_3DS
++        if (animation->pokeballTicks < (NitroPort_Cheat(NITRO_PORT_CHEAT_FAST_HEAL) ? 2 : HEALING_MACHINE_ANIMATION_POKEBALL_MAX_TICKS)) {
++#else
+         if (animation->pokeballTicks < HEALING_MACHINE_ANIMATION_POKEBALL_MAX_TICKS) {
++#endif
+             animation->pokeballTicks++;
+             break;
+         } else {
+@@ -135,13 +143,24 @@ static BOOL FieldTask_PlayHealingAnimation_Pokecenter(FieldTask *param0)
+ 
+         break;
+     case HEALING_MACHINE_ANIMATION_STATE_PLAY_FINAL_ANIMATION:
++#ifdef SDK_PORT_3DS
++        /* No flashing balls and no jingle: the music never stops for it. */
++        if (NitroPort_Cheat(NITRO_PORT_CHEAT_FAST_HEAL)) {
++            (animation->state)++;
++            break;
++        }
++#endif
+         MapPropOneShotAnimationManager_PlayAnimation(fieldSystem->mapPropOneShotAnimMan, HEALING_MACHINE_ANIMATION_POKEBALL_TAG, 0);
+         MapPropOneShotAnimationManager_PlayAnimation(fieldSystem->mapPropOneShotAnimMan, HEALING_MACHINE_ANIMATION_SCREEN_TAG, 0);
+         Sound_PlayFanfare(SEQ_ASA_sseq);
+         (animation->state)++;
+         break;
+     case HEALING_MACHINE_ANIMATION_STATE_WAIT_FOR_FINAL_ANIMATION:
++#ifdef SDK_PORT_3DS
++        if (NitroPort_Cheat(NITRO_PORT_CHEAT_FAST_HEAL) || ((MapPropOneShotAnimationManager_IsAnimationLoopFinished(fieldSystem->mapPropOneShotAnimMan, HEALING_MACHINE_ANIMATION_POKEBALL_TAG)) && (MapPropOneShotAnimationManager_IsAnimationLoopFinished(fieldSystem->mapPropOneShotAnimMan, HEALING_MACHINE_ANIMATION_SCREEN_TAG)) && (Sound_IsBGMPausedByFanfare() == FALSE))) {
++#else
+         if ((MapPropOneShotAnimationManager_IsAnimationLoopFinished(fieldSystem->mapPropOneShotAnimMan, HEALING_MACHINE_ANIMATION_POKEBALL_TAG)) && (MapPropOneShotAnimationManager_IsAnimationLoopFinished(fieldSystem->mapPropOneShotAnimMan, HEALING_MACHINE_ANIMATION_SCREEN_TAG)) && (Sound_IsBGMPausedByFanfare() == FALSE)) {
++#endif
+             u8 pokeballIndex;
+ 
+             MapPropOneShotAnimationManager_UnloadAnimation(fieldSystem->mapPropAnimMan, fieldSystem->mapPropOneShotAnimMan, HEALING_MACHINE_ANIMATION_SCREEN_TAG);
+diff --git a/src/player_move.c b/src/player_move.c
+index 2c8b2f50..6e3110cc 100644
+--- a/src/player_move.c
++++ b/src/player_move.c
+@@ -30,6 +30,10 @@
+ #include "terrain_collision_manager.h"
+ #include "unk_020655F4.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ typedef BOOL (*TileBehaviorFunc)(u8);
+ 
+ typedef struct {
+@@ -44,6 +48,7 @@ typedef struct {
+     s16 padding;
+ } DistortionWorldStepDirection;
+ 
++static u32 PlayerAvatar_CheckStepCollision(PlayerAvatar *playerAvatar, MapObject *mapObj, int dir);
+ static BOOL PlayerAvatar_CheckStartMoveInternal(PlayerAvatar *playerAvatar, int dir);
+ static void PlayerAvatar_StartMoveInit(PlayerAvatar *playerAvatar, int dir, u16 keyPad, u16 keyPress);
+ static void PlayerAvatar_EnableTileBehaviorCheck(PlayerAvatar *playerAvatar);
+@@ -238,7 +243,7 @@ static BOOL PlayerAvatar_CheckStartMoveInternal(PlayerAvatar *playerAvatar, int
+                 }
+             }
+         } else {
+-            collision = PlayerAvatar_CheckCollision(playerAvatar, mapObj, dir);
++            collision = PlayerAvatar_CheckStepCollision(playerAvatar, mapObj, dir);
+         }
+ 
+         if (collision == PLAYER_COLLISION_NONE) {
+@@ -1023,7 +1028,7 @@ static void PlayerAvatar_SetMovement_NormalOverworld(PlayerAvatar *playerAvatar,
+     int movementAction;
+     int speed;
+ 
+-    u32 collision = PlayerAvatar_CheckCollision(playerAvatar, mapObj, dir);
++    u32 collision = PlayerAvatar_CheckStepCollision(playerAvatar, mapObj, dir);
+ 
+     if (PlayerAvatar_GetPlayerState(playerAvatar) != PLAYER_AVATAR_SURFING) {
+         if (collision & PLAYER_COLLISION_JUMP) {
+@@ -1862,6 +1867,32 @@ static void PlayerAvatar_SetMovement(PlayerAvatar *playerAvatar, MapObject *mapO
+     LocalMapObj_SetAnimationCode(mapObj, movementAction);
+ }
+ 
++/**
++ * Gets the collision that stops a step taken with the D-pad, on foot or surfing
++ */
++static u32 PlayerAvatar_CheckStepCollision(PlayerAvatar *playerAvatar, MapObject *mapObj, int dir)
++{
++    u32 collision = PlayerAvatar_CheckCollision(playerAvatar, mapObj, dir);
++
++#ifdef SDK_PORT_3DS
++    /* Doors and ledges keep working, and the edge of the map still stops you. */
++    if (collision != PLAYER_COLLISION_NONE
++        && (collision & (PLAYER_COLLISION_WARP | PLAYER_COLLISION_JUMP | PLAYER_COLLISION_JUMP_TWICE)) == 0
++        && NitroPort_Cheat(NITRO_PORT_CHEAT_WALK_THROUGH_WALLS)
++        && PlayerAvatar_GetPlayerState(playerAvatar) != PLAYER_AVATAR_SURFING) {
++        const MapMatrix *matrix = MapObject_FieldSystem(mapObj)->mapMatrix;
++        int x = MapObject_GetX(mapObj) + MapObject_GetDxFromDir(dir);
++        int z = MapObject_GetZ(mapObj) + MapObject_GetDzFromDir(dir);
++
++        if (x >= 0 && z >= 0 && x < MapMatrix_GetWidth(matrix) * MAP_TILES_COUNT_X && z < MapMatrix_GetHeight(matrix) * MAP_TILES_COUNT_Z) {
++            return PLAYER_COLLISION_NONE;
++        }
++    }
++#endif
++
++    return collision;
++}
++
+ /**
+  * Gets the collision flag mask from the next tile behavior and player map object collision
+  *
+@@ -2468,6 +2499,12 @@ static BOOL MovementAction_IsWalkOnSpotSlow(enum MovementAction movementAction)
+  */
+ BOOL PlayerAvatar_IsRunButtonHeld(PlayerAvatar *playerAvatar, u16 pad)
+ {
++#ifdef SDK_PORT_3DS
++    if (NitroPort_Cheat(NITRO_PORT_CHEAT_ALWAYS_RUN)) {
++        pad ^= PAD_BUTTON_B; /* B walks */
++    }
++#endif
++
+     if (pad & PAD_BUTTON_B) {
+         return TRUE;
+     }
+diff --git a/src/scrcmd_party.c b/src/scrcmd_party.c
+index 49d000e7..b7315a75 100644
+--- a/src/scrcmd_party.c
++++ b/src/scrcmd_party.c
+@@ -162,6 +162,16 @@ BOOL ScrCmd_FindPartySlotWithMove(ScriptContext *ctx)
+         }
+     }
+ 
++#ifdef SDK_PORT_3DS
++    if (*destVar == MAX_PARTY_SIZE) {
++        int standIn = Party_FindMonForFieldMove(fieldSystem->saveData, move);
++
++        if (standIn != PARTY_SLOT_NONE) {
++            *destVar = standIn;
++        }
++    }
++#endif
++
+     return FALSE;
+ }
+ 
+diff --git a/src/text.c b/src/text.c
+index 0d8040c0..c53bb4c5 100644
+--- a/src/text.c
++++ b/src/text.c
+@@ -17,6 +17,10 @@
+ 
+ #include "res/fonts/pl_font.naix"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ static enum RenderResult TextPrinter_Render(TextPrinter *printer);
+ static u8 Text_CreatePrinterTask(SysTaskFunc taskFunc, TextPrinter *printer, u32 priority);
+ static void Text_DestroyPrinterTask(u8 printerID);
+@@ -225,6 +229,36 @@ u8 Text_AddPrinter(const TextPrinterTemplate *template, u32 renderDelay, TextPri
+     return MAX_TEXT_PRINTERS;
+ }
+ 
++#ifdef SDK_PORT_3DS
++/* Print until the text waits, pauses, calls back or ends. Those stops still
++ * happen, so timed and scripted messages keep their order. */
++static enum RenderResult TextPrinter_RenderWholePage(TextPrinter *printer)
++{
++    enum RenderResult result;
++    BOOL printed = FALSE;
++
++    for (;;) {
++        if (printer->state == 0) {
++            printer->delayCounter = 0;
++        }
++
++        result = TextPrinter_Render(printer);
++
++        if (result != RENDER_PRINT) {
++            break;
++        }
++
++        printed = TRUE;
++    }
++
++    if (printed) {
++        Window_CopyToVRAM(printer->template.window);
++    }
++
++    return result;
++}
++#endif
++
+ static void SysTask_RunTextPrinter(SysTask *task, void *data)
+ {
+     if (sPausePrinter) {
+@@ -237,7 +271,11 @@ static void SysTask_RunTextPrinter(SysTask *task, void *data)
+         printer->callbackParam = 0;
+         Text_GenerateFontHalfRowLookupTable(printer->template.fgColor, printer->template.bgColor, printer->template.shadowColor);
+ 
++#ifdef SDK_PORT_3DS
++        switch (NitroPort_Cheat(NITRO_PORT_CHEAT_FAST_TEXT) ? TextPrinter_RenderWholePage(printer) : TextPrinter_Render(printer)) {
++#else
+         switch (TextPrinter_Render(printer)) {
++#endif
+         case RENDER_PRINT:
+             Window_CopyToVRAM(printer->template.window);
+             // fall-through
+diff --git a/src/unk_02054884.c b/src/unk_02054884.c
+index e35622d2..f29ef778 100644
+--- a/src/unk_02054884.c
++++ b/src/unk_02054884.c
+@@ -10,7 +10,9 @@
+ 
+ #include "overlay005/daycare.h"
+ 
++#include "bag.h"
+ #include "heap.h"
++#include "item.h"
+ #include "party.h"
+ #include "pokemon.h"
+ #include "save_catchrecords.h"
+@@ -19,6 +21,10 @@
+ #include "trainer_info.h"
+ #include "unk_02017038.h"
+ 
++#ifdef SDK_PORT_3DS
++#include <nitro_port_cheats.h>
++#endif
++
+ BOOL Pokemon_CanBattle(Pokemon *mon)
+ {
+     // this can be simplified further, but it won't match
+@@ -123,6 +129,61 @@ int Party_HasMonWithMove(Party *party, u16 moveID)
+     return PARTY_SLOT_NONE;
+ }
+ 
++#ifdef SDK_PORT_3DS
++/* Who uses an HM nobody has been taught, once its item is in the bag: the
++ * first Pokemon that could learn it, or else the first one that isn't an egg.
++ * Badges are checked by the callers, as always. */
++static int Party_FindHMStandIn(SaveData *saveData, u16 moveID)
++{
++    Party *party = SaveData_GetParty(saveData);
++    int fallback = PARTY_SLOT_NONE;
++    u16 item = ITEM_HM01;
++
++    while (Item_MoveForTMHM(item) != moveID) {
++        if (item == ITEM_HM08) {
++            return PARTY_SLOT_NONE;
++        }
++
++        item++;
++    }
++
++    if (Bag_GetItemQuantity(SaveData_GetBag(saveData), item, HEAP_ID_FIELD2) == 0) {
++        return PARTY_SLOT_NONE;
++    }
++
++    for (int i = 0; i < Party_GetCurrentCount(party); i++) {
++        Pokemon *mon = Party_GetPokemonBySlotIndex(party, i);
++
++        if (Pokemon_GetValue(mon, MON_DATA_IS_EGG, NULL) != FALSE) {
++            continue;
++        }
++
++        if (Pokemon_CanLearnTM(mon, Item_TMHMNumber(item))) {
++            return i;
++        }
++
++        if (fallback == PARTY_SLOT_NONE) {
++            fallback = i;
++        }
++    }
++
++    return fallback;
++}
++#endif
++
++int Party_FindMonForFieldMove(SaveData *saveData, u16 moveID)
++{
++    int slot = Party_HasMonWithMove(SaveData_GetParty(saveData), moveID);
++
++#ifdef SDK_PORT_3DS
++    if (slot == PARTY_SLOT_NONE && NitroPort_Cheat(NITRO_PORT_CHEAT_HM_WITHOUT_MOVE)) {
++        slot = Party_FindHMStandIn(saveData, moveID);
++    }
++#endif
++
++    return slot;
++}
++
+ int Party_AliveMonsCount(const Party *party)
+ {
+     int i;
