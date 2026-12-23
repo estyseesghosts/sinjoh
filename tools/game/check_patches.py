@@ -1,103 +1,90 @@
 #!/usr/bin/env python3
-"""Fail when a patch in patches/ has not been applied to build/upstream.
+"""Fail when a source tree under build/ is not its pin plus its patches.
 
-`tools/bootstrap.py` applies every patch with `git am`, and stops at the first
-one that does not apply. But the tree can also arrive some other way -- copied
-from another machine, restored from a backup, or patched by hand -- and then
-the build silently compiles pre-patch sources. That is not hypothetical: a
-native tree was missing 1904, 1905 and 1909, and 1905's absent hunk is a raw
-`0x04000000` read that aborts on hardware (WirelessStatusIcon_LoadChar), so a
-console run died at the first map load that draws the wireless icon.
+`bootstrap.py` applies every patch with `git apply`, which leaves no commit
+behind. A tree can also be copied, restored or edited by hand, and then the
+build silently compiles something other than what patches/ describes. This
+applies each stack, in order, to the pinned commit in a scratch git index and
+compares the result with the files on disk. It finds a patch that was never
+applied, a patch that no longer applies and an edit that no patch records. It
+changes nothing in the tree.
 
-Testing each patch with `git apply --check` does not work on a cumulative
-stack: a later patch rewrites the same lines, so an applied patch's forward
-check fails and its reverse check fails too. Instead this compares the commit
-subject `git am` recorded for each patch (the patch's `Subject:` without the
-`[PATCH]` marker, which is what `git am --keep-non-patch` leaves) with the
-subjects in the tree's history. A subject that is not there is a patch that
-was never applied.
-
-    python3 tools/check_patches.py            # exit 1 when something is missing
-    python3 tools/check_patches.py --quiet    # only the exit status and stderr
+    python3 tools/game/check_patches.py            # exit 1 on any difference
+    python3 tools/game/check_patches.py --quiet    # only the exit status and errors
 """
 
 from __future__ import annotations
 
 import argparse
-import re
+import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bootstrap import PATCH_STACKS, ROOT  # noqa: E402  (same table bootstrap uses)
+ROOT = Path(__file__).resolve().parent.parent.parent
 
-_PATCH_TAG = re.compile(r"^\[PATCH[^\]]*\]\s*")
+# Patch folder and the tree it belongs to, as bootstrap.py prepares them.
+PATCH_STACKS = (
+    ("pokeplatinum", "upstream"),
+    ("NitroSDK", "NitroSDK"),
+    ("NitroSystem", "NitroSystem"),
+)
+
+# Files the game's build writes into the trees (prepare_game_headers.py).
+GENERATED = frozenset({"include/nitro/fx/fx_const.h"})
 
 
-def patch_subject(patch: Path) -> str | None:
-    """The commit subject `git am` gives this patch.
+def check_stack(tree: Path, patches: list[Path]) -> list[str]:
+    """Compares one tree with its pinned commit plus its patches.
 
-    A format-patch subject can be folded over several lines (each continuation
-    starts with a space), and carries a `[PATCH]`/`[PATCH 1/4]` tag that `git am`
-    strips. Both have to be undone or the comparison misses patches that are
-    applied.
+    Args:
+        tree: The git work tree to check.
+        patches: The patches that belong to it, in order.
+
+    Returns:
+        One line per problem, or an empty list when the tree matches.
     """
-    lines = patch.read_text(errors="replace").splitlines()
-    for i, line in enumerate(lines):
-        if not line.startswith("Subject:"):
-            continue
-        parts = [line[len("Subject:"):].strip()]
-        j = i + 1
-        while j < len(lines) and lines[j].startswith(" ") and lines[j].strip():
-            parts.append(lines[j].strip())
-            j += 1
-        return _PATCH_TAG.sub("", " ".join(p for p in parts if p)).strip()
-    return None
+    if not (tree / ".git").exists():
+        return [f"{tree} is missing: run python3 tools/game/bootstrap.py"]
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
 
+        def git(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["git", *args], cwd=tree, env=env, check=False, text=True, capture_output=True
+            )
 
-def applied_subjects(upstream: Path) -> set[str]:
-    result = subprocess.run(["git", "-C", str(upstream), "log", "--format=%s"],
-                            capture_output=True, text=True)
-    if result.returncode != 0:
-        raise SystemExit(f"cannot read {upstream}'s history:\n{result.stderr}")
-    return {line.strip() for line in result.stdout.splitlines()}
+        read = git("read-tree", "HEAD")
+        if read.returncode != 0:
+            return [f"{tree}: {read.stderr.strip()}"]
+        for patch in patches:
+            applied = git("apply", "--cached", str(patch))
+            if applied.returncode != 0:
+                return [f"{patch.name} does not apply: {applied.stderr.strip()}"]
+        git("update-index", "--refresh", "-q")
+        changed = git("diff-files", "--name-status")
+        untracked = git("ls-files", "--others", "--exclude-standard")
+        problems = [f"{tree.name}: {line}" for line in changed.stdout.splitlines()]
+        for line in untracked.stdout.splitlines():
+            if line not in GENERATED:
+                problems.append(f"{tree.name}: not in any patch: {line}")
+        return problems
 
 
 def check(root: Path, quiet: bool = False) -> int:
-    upstream = root / "build" / "upstream"
-    if not upstream.is_dir():
-        print(f"{upstream} is missing: run python3 tools/bootstrap.py", file=sys.stderr)
-        return 1
-
-    applied = applied_subjects(upstream)
+    """Checks every stack and returns the process exit status."""
+    problems: list[str] = []
     total = 0
-    missing: list[tuple[Path, str]] = []
-
-    for name, _subdir in PATCH_STACKS:
-        directory = root / "patches" / name
-        if not directory.is_dir():
-            continue
-        for patch in sorted(directory.glob("*.patch")):
-            total += 1
-            subject = patch_subject(patch)
-            if subject is None:
-                missing.append((patch, "(no Subject: line in the patch)"))
-            elif subject not in applied:
-                missing.append((patch, subject))
-
-    if not quiet:
-        for patch, subject in missing:
-            print(f"not applied: {patch.relative_to(root)}")
-            print(f"             {subject}")
-        print(f"{total - len(missing)}/{total} patches applied, {len(missing)} missing")
-
-    if missing:
-        print("\nbuild/upstream is missing patches. Apply them in order with:\n"
-              "  git -C build/upstream am \"$PWD/<patch>\"\n"
-              "or start clean with: python3 tools/bootstrap.py --clean",
-              file=sys.stderr)
-    return 1 if missing else 0
+    for name, folder in PATCH_STACKS:
+        patches = sorted((root / "patches" / name).glob("*.patch"))
+        total += len(patches)
+        problems += check_stack(root / "build" / folder, patches)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if not quiet and not problems:
+        print(f"build/ matches its pins plus {total} patches")
+    return 1 if problems else 0
 
 
 def main() -> None:
