@@ -10,7 +10,7 @@ This is the same mechanism kohjoh's forwarder uses (`hb:ldr` SetTarget and
 SetArgv, the Luma shared configuration at `OS_SHAREDCFG_VADDR + 0x800`, and
 `aptSetChainloader`). The launched program restores the previous loader title
 from the `sinjoh-forwarder:restore=` argv entry in
-`engine/app/main.c`.
+`engine/src/app/main.c`.
 
 ## Install
 

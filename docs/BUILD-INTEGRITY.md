@@ -9,7 +9,7 @@ dependency files belong to the raw objects.
 A versioned stamp in each output tree forces one rebuild when dependency
 tracking is introduced, including objects with an old dependency file whose
 target uses an incompatible path spelling. The stamp also depends on the owning
-Makefile and shared `engine/compat/common.mk`; editing build rules refreshes
+Makefile and shared `engine/src/compat/common.mk`; editing build rules refreshes
 that tree. If a dependency file is removed later, its object is rebuilt to
 recreate it. The release and profile trees keep independent stamps.
 
@@ -37,7 +37,7 @@ tree exits 75 at once and prints the holder from `<tree>/.build.owner`; it
 never waits or deletes anything. The release (`build/game/3ds`) and profile
 (`build/game/3ds-prof`) trees lock separately and build in parallel. The OS
 drops the lock when the holder exits or is killed, so there is no stale-lock
-cleanup. `engine/game.mk` refuses a 3DS build whose tree is not listed in
+cleanup. `src/game.mk` refuses a 3DS build whose tree is not listed in
 `SINJOH_LOCKED_TREES`, the marker the guard exports, so a bare `make` cannot
 bypass the lock. The lock covers everything that build writes: generated
 headers, the libnitro/libnitrosystem trees of that profile and the link.

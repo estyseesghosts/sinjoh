@@ -139,7 +139,7 @@ manual steps; the parts below are what changed since the second pass.
   release `sinjoh-platinum.3dsx` has no probes; `-Profile 1` writes
   `build/game/3ds-prof/sinjoh-platinum-dbg.3dsx` with `[perf]`/`[gpu]`/
   `[pace]`/`[snd*]`. Each profile has its own object trees
-  (`build/game/3ds[-prof]`, `engine/compat/*/build/3ds[-prof]`), so switching
+  (`build/game/3ds[-prof]`, `engine/src/compat/*/build/3ds[-prof]`), so switching
   cannot reuse the other's objects. `-All` builds both. The build ID is
   regenerated each build, rewritten only on change, and is a normal
   prerequisite of the ARM11 objects, so an ID change relinks; the current
@@ -330,7 +330,7 @@ lighter scene; the shape (publish ~g2d+g3d+submit, H-blank ~0.5 ms) matches.
 - **One frame can be dumped on demand from a live session.** Dropping
   `sdmc:/3ds/sinjoh/dump.now` on the card makes the debug build write
   `sdmc:/3ds/sinjoh/dumps/fNNNNN.kjd` at the next 30-picture boundary
-  (`engine/graphics/renderer.c`). The file is the same KJD1 state the script
+  (`engine/src/graphics/renderer.c`). The file is the same KJD1 state the script
   `dump` directive writes, so `kohjoh/tools/capture/ds_reference.py` can render
   the DS picture it describes without replaying the run.
 - **The field is a 3D scene, and the port draws what the dump says.** In the
@@ -443,10 +443,10 @@ Same harness and session (Snowpoint City, standing), windows at pictures
     converts to RGBA5551, places them in the PICA's Morton/tile order and
     writes one blob (header, table, texture). Nothing is decoded or
     converted on the console.
-  - `engine/graphics/g2d/wideart.c` parses the blob, uploads a 512x1024
+  - `engine/src/graphics/g2d/wideart.c` parses the blob, uploads a 512x1024
     texture (the 576 rows the pictures use) and looks a layer's picture up
     by its art key, nearest to the layer's scroll.
-  - `engine/graphics/g2d/g2d.c`: `bg_art_key()` is pokeplatinum-3ds's
+  - `engine/src/graphics/g2d/g2d.c`: `bg_art_key()` is pokeplatinum-3ds's
     `BgKey` (FNV-1a over kind, tile size, map entries, the used tiles and
     their palettes, `PlttColor & 0x7FFF`), so the pictures' names match.
   - `edge_band_quads()`: the band's fallback when no picture covers it. Per
@@ -456,7 +456,7 @@ Same harness and session (Snowpoint City, standing), windows at pictures
   - The 2D scissor is the whole target, so bands and pictures can draw
     beside the DS's picture; the DS's own quads still stay inside it.
 - The lower-screen field menu, engine side and game side:
-  - `engine/graphics/menu/lowermenu.c`: pokeplatinum-3ds's remaster layout
+  - `src/graphics/menu/lowermenu.c`: pokeplatinum-3ds's remaster layout
     (`REMASTER.md`, "The lower screen as a menu") as GPU quads: a panel with
     the DS's own lower screen at 15/16 (the Poketch, or the Poké Ball before
     the player has one), a column of eight buttons with icons and names, and
@@ -468,13 +468,13 @@ Same harness and session (Snowpoint City, standing), windows at pictures
     the menu on in their init and off in their end (pokeplatinum-3ds patch
     0031's hook points), so the title sequence, opening, battles, underground
     and Union Room keep the DS's lower screen.
-- `tools/build.ps1` builds through devkitPro's MSYS2 shell; `engine/game.mk`
+- `tools/build.ps1` builds through devkitPro's MSYS2 shell; `src/game.mk`
   converts response-file paths with `cygpath -w -m -f`, so the repo builds
   from any MSYS2 mount (`/home/<user>` included).
 
 ## Built
 
-- `engine/compat/nitro` (libnitro.a) and `engine/compat/nitrosystem`
+- `engine/src/compat/nitro` (libnitro.a) and `engine/src/compat/nitrosystem`
   (libnitrosystem.a) for ARM11, from the pinned decompilations and their
   patch stacks.
 - The whole game: 1012 of 1012 game C sources, libcrypto/libgds/libspl, the
@@ -613,7 +613,7 @@ create, run, capture and stop sessions. Both build profiles can run at once.
    projection's clip x scaled by 0.8 and the top target's fixup mapping the
    DS's 256-pixel clip range across 400 px (320 DS px visible), gated on the
    top screen; the reference's `NitroPort_Gx3dSetWideView(320)`. The box test
-   is already widened in `engine/runtime/kj_g3.c`. The blocker so far is the
+   is already widened in `engine/src/runtime/kj_g3.c`. The blocker so far is the
    input script: the bedroom's rival encounter interrupts the walk, so the
    schedule has to dismiss that dialogue before moving.
 2. The start menu as the lower menu (reference patch 0032): all eight buttons

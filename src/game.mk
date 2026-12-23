@@ -381,10 +381,10 @@ $(OUT)/shaders/%_shbin.o: $(ROOT)/engine/src/graphics/pica/shaders/%.v.pica
 	@$(BIN2S) $(OUT)/shaders/$*.shbin > $(OUT)/shaders/$*_shbin.s
 	@$(ARM_AS) -o $@ $(OUT)/shaders/$*_shbin.s
 
-$(WIDEART_BIN): $(ROOT)/tools/wideart/pack_wideart.py $(WIDEART_PNGS)
+$(WIDEART_BIN): $(ROOT)/engine/tools/wideart/pack_wideart.py $(WIDEART_PNGS)
 	@mkdir -p $(dir $@)
 	@echo "  WIDEART $(notdir $@)"
-	@python3 $(ROOT)/tools/wideart/pack_wideart.py --source $(WIDEART_DIR) --output $@
+	@python3 $(ROOT)/engine/tools/wideart/pack_wideart.py --source $(WIDEART_DIR) --output $@
 
 $(WIDEART_O): $(WIDEART_BIN)
 	@mkdir -p $(dir $@)

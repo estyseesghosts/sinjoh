@@ -8,10 +8,10 @@ pixel on the CPU in the shipping path.
 
 | Half | Compiled with | Contents |
 | --- | --- | --- |
-| DS side | NitroSDK types, 4-byte enums | `build/upstream` (game), `engine/runtime`, `engine/compat/nitro`, `engine/compat/nitrosystem` |
-| 3DS side | libctru/citro3d, short enums | `engine/app`, `engine/graphics`, `engine/audio`, `engine/content`, `engine/storage`, `engine/diagnostics` |
+| DS side | NitroSDK types, 4-byte enums | `build/upstream` (game), `engine/src/runtime`, `engine/src/compat/nitro`, `engine/src/compat/nitrosystem` |
+| 3DS side | libctru/citro3d, short enums | `engine/src/app`, `engine/src/graphics`, `engine/src/audio`, `engine/src/storage`, `engine/src/diagnostics` |
 
-They meet only at `engine/runtime/kj_bridge.h`: fixed-width types, plain
+They meet only at `engine/src/runtime/kj_bridge.h`: fixed-width types, plain
 structs, `kj_ds_*` implemented on the DS side and `kj_ctr_*` on the 3DS side.
 No enums cross the line, and no NitroSDK or libctru header is included there.
 The boundary is kohjoh's and is kept unchanged; sinjoh's work goes into what is
@@ -24,10 +24,10 @@ on each side of it.
    audio service, then a wait locked to the physical V-blank count. A late
    frame does not wait, so the game never loses DS time against real-time
    audio; a stall over 30 V-blanks resynchronises.
-3. After the V-blank callback and vwait tasks, `engine/runtime/kj_frame.c` walks
+3. After the V-blank callback and vwait tasks, `engine/src/runtime/kj_frame.c` walks
    any H-blank effect and publishes one coherent snapshot: registers, palettes,
    OAM, VRAM banks, per-line registers and the last swapped 3D scene.
-4. `engine/graphics/renderer.c` waits for the previous GPU frame, records both
+4. `engine/src/graphics/renderer.c` waits for the previous GPU frame, records both
    screens and submits. Nothing reads DS memory after it returns. If the game
    is two or more refreshes behind, the presentation is skipped and counted;
    the game tick is not.

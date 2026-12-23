@@ -56,7 +56,7 @@ reported, not hidden.
 
 ## M4 - retained 3D
 
-- Feed the game's G3 FIFO through `engine/runtime/kj_g3.c`.
+- Feed the game's G3 FIFO through `engine/src/runtime/kj_g3.c`.
 - Retained object-space batches, 16-entry matrix palette, baked literal
   colours, clip-volume cull, PICA lighting only for lists that cannot bake.
 - Native 400x240 top screen and the widened camera/box test.
