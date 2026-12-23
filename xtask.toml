@@ -10,9 +10,17 @@ checks = ["line-limit", "fmt", "unbraced", "own-header", "headers", "guards", "f
 # Adapted SDK headers: kept in the SDK's own layout, to compare against it.
 fmt = ["src/compat/platinum/include"]
 
+[headers.skip]
+"src/compat/platinum/include/badges.h" = "needs a header the game's build generates"
+
 [tests.build-guard]
 command = ["python", "tests/native/test_build_guard.py"]
 
 [tests.dependencies]
 command = ["python", "tests/native/test_build_dependencies.py"]
+requires = ["cc", "make"]
+
+# The engine's pack reader against this port's pack writer.
+[tests.pack]
+command = ["make", "-C", "engine/src/compat/pak", "test", "TARGET=host", "OUT=../../../../build/pack-test"]
 requires = ["cc", "make"]
