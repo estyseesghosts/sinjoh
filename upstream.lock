@@ -5,9 +5,11 @@
 # patches/pokeplatinum applies on top of exactly this commit.
 decomp https://github.com/pret/pokeplatinum.git c248fb3f8cc9934ded800e489567c5c0eeee92eb
 
+# The engine under engine/, shared with kohjoh.
+pndse https://github.com/estyseesghosts/pndse.git 50e7c4b0df7b623ff3e32d6bea18eac4b1270aa2
+
 # Reference projects (read, cited, selectively imported; see PROVENANCE.md).
-# The engine under engine/ is adapted from kohjoh; the game-side compatibility
-# work is derived from pokeplatinum-3ds's patch stack, not its renderer.
+# The game-side compatibility work is derived from pokeplatinum-3ds's patch stack, not its renderer.
 kohjoh https://github.com/estyseesghosts/kohjoh.git fb0440a
 pokeplatinum-3ds https://github.com/GabeSud0/pokeplatinum-3ds.git c84883d
 coffeepot https://github.com/estyseesghosts/coffeepot.git 35b59f178e638506dcdfdf649651e20abf9fa8d4

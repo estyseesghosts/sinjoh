@@ -12,9 +12,9 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-GAME = ROOT / "engine/game.mk"
-NITRO = ROOT / "engine/compat/nitro/Makefile"
-NNS = ROOT / "engine/compat/nitrosystem/Makefile"
+GAME = ROOT / "src/game.mk"
+NITRO = ROOT / "engine/src/compat/nitro/Makefile"
+NNS = ROOT / "engine/src/compat/nitrosystem/Makefile"
 
 
 def rule(text, target):
@@ -60,7 +60,7 @@ class Dependencies(unittest.TestCase):
                 # The pak recipe uses ../pak; keep it within the temporary tree.
                 work = base / "work"
                 work.mkdir()
-                common = work / "engine/compat/common.mk"
+                common = work / "engine/src/compat/common.mk"
                 common.parent.mkdir(parents=True)
                 common.write_text("")
                 source_path = work / source
@@ -92,6 +92,7 @@ class Dependencies(unittest.TestCase):
                 text = filename.read_text()
                 variables = f"""OUT := out
 ROOT := .
+ENGINE := engine
 GAME := game
 CONSTANTS_DIR := include
 SDK := sdk

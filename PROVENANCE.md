@@ -3,18 +3,14 @@
 Sinjoh is GPL-3.0. This file records what was imported or adapted and from
 where. Game data is never imported.
 
-## Engine: kohjoh
+## Engine: pndse
 
-`engine/` is adapted from [estyseesghosts/kohjoh](https://github.com/estyseesghosts/kohjoh)
-at `fb0440a` (pinned in `upstream.lock`), GPL-3.0. That includes the frame
-bridge (`runtime/kj_bridge.h`), the G3 display-list interpreter
-(`runtime/kj_g3.c`), the frame publisher (`runtime/kj_frame.c`), the GPU
-renderer (`graphics/renderer.c`, `graphics/g2d/`, `graphics/g3d/`,
-`graphics/resources/`), the audio host and mixer (`audio/`), the content pack,
-storage, diagnostics and the app lifecycle.
+`engine/` is a copy of [estyseesghosts/pndse](https://github.com/estyseesghosts/pndse),
+GPL-3.0, at the commit pinned in `upstream.lock`. pndse is the engine
+[kohjoh](https://github.com/estyseesghosts/kohjoh) and sinjoh share; its own
+`PROVENANCE.md` names its sources. The copy is not edited here.
 
-Modifications for sinjoh are made in this tree; each touched file keeps the
-original GPL notice and gains a header line naming the change.
+Earlier versions of sinjoh carried an engine adapted from kohjoh at `fb0440a`.
 
 `tools/azahar/run.ps1` is kohjoh's Azahar harness, used unchanged to stage the
 build into a private SD card, run it windowed, take timed screenshots and
@@ -22,9 +18,9 @@ collect the program log.
 
 ## Game build harness: pokeplatinum-3ds
 
-`engine/game.mk`, `engine/compat/platinum/include/`, the `prepare_game_*`
+`src/game.mk`, `src/compat/platinum/include/`, the `prepare_game_*`
 tools, `tools/game/game_sources.py`, `tools/game/game_overlays.py`,
-`tools/game/make_game_wifi_stubs.py`, `tools/game/nns_inline_symbols.py`,
+`tools/game/make_game_wifi_stubs.py`, `engine/tools/nns_inline_symbols.py`,
 `tools/game/png_embed.py` and `builder/` are adapted from
 [GabeSud0/pokeplatinum-3ds](https://github.com/GabeSud0/pokeplatinum-3ds)
 (GPL-3.0). They compile the original game sources and generate the headers the

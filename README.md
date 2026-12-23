@@ -81,14 +81,13 @@ profiling.
 ## Layout
 
 ```
-engine/        kohjoh's runtime and GPU renderer, adapted (GPL-3.0)
-  app/         entry, lifecycle, pacing
-  runtime/     the DS/3DS bridge, G3 interpreter, frame publisher
-  graphics/    g2d atlas, g3d retained geometry, textures, renderer
-  audio/       sound-chip host, mixer, ADPCM cache
-  content/     indexed data pack
-  storage/     save store
-  diagnostics/ perf ring, crash handler
+engine/        pndse, the engine sinjoh shares with kohjoh (GPL-3.0);
+               change it in its own repository, not here
+src/           what is Platinum's own
+  game.mk      builds the game, the SDKs and the engine into one program
+  compat/      Platinum's build settings and headers
+  game/        the port's description, screens and hooks
+  graphics/    the lower-screen menu
 tools/
   game/        bootstrap, source inventory, overlay map, build driver
   forwarder/   HOME Menu CIA forwarder (see docs/FORWARDER.md)
