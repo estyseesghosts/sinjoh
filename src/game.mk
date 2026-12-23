@@ -172,6 +172,8 @@ GCC14_ERRORS := -Werror=implicit-function-declaration \
 GENERATED_HEADER_DIRS := $(addprefix -I$(RESOURCE_DIR)/,$(sort $(patsubst $(GAME)/%/,%,$(dir \
     $(shell grep -rlE "\.(naix|h)'" --include=meson.build $(GAME)/res)))))
 
+# Which hot functions share instruction cache sets (engine/tools/layout/hot_order.py).
+HOT_ORDER     := $(TOOLS)/hot_order.ld
 OVERLAY_IDS   := $(ROOT)/build/game-link/overlay_ids.ld
 OVERLAY_IDS_H := $(ROOT)/build/game-link/overlay_ids.h
 
@@ -395,7 +397,7 @@ PROGRAM_NAME := $(if $(filter 1,$(PROFILE)),sinjoh-platinum-dbg,sinjoh-platinum)
 PROGRAM_ELF := $(OUT)/$(PROGRAM_NAME).elf
 PROGRAM := $(OUT)/$(PROGRAM_NAME).3dsx
 
-$(PROGRAM_ELF): $(ENGINE_DS_OBJS) $(ENGINE_CTR_OBJS) $(SHADER_OBJS) $(WIDEART_O) \
+$(PROGRAM_ELF): $(HOT_ORDER) $(ENGINE_DS_OBJS) $(ENGINE_CTR_OBJS) $(SHADER_OBJS) $(WIDEART_O) \
                 $(OVERLAY_TABLE_C:.c=.o) $(GAME_HEADER_DEFS) $(WIFI_STUBS_O) $(LIBNITRO) $(LIBNNS)
 	@mkdir -p $(dir $@)
 	@python3 $(ROOT)/tools/build_guard.py verify --tree $(OUT) \
@@ -409,7 +411,8 @@ $(PROGRAM_ELF): $(ENGINE_DS_OBJS) $(ENGINE_CTR_OBJS) $(SHADER_OBJS) $(WIDEART_O)
 	    -Wl,--undefined=kj_game_main -Wl,--undefined=NitroMain \
 	    -Wl,--no-enum-size-warning -Wl,--gc-sections \
 	    -Wl,--wrap=ErrorHandling_AssertFail -Wl,--wrap=GPUCMD_Add -Wl,--wrap=C3D_UpdateUniforms \
-    -Wl,-Map,$(OUT)/$(PROGRAM_NAME).map \
+	    -Wl,--section-ordering-file=$(HOT_ORDER) \
+	    -Wl,-Map,$(OUT)/$(PROGRAM_NAME).map \
 	    @$(OUT)/link.rsp.win $(OUT)/gen/overlay_table.o \
 	    -Wl,--start-group $(LIBNNS) $(LIBNITRO) -Wl,--end-group \
 	    $(OVERLAY_IDS) -lcitro3d -lctru -lm -o $@
