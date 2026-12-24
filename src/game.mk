@@ -366,14 +366,19 @@ ENGINE_CTR_CFLAGS := -std=gnu11 -O2 -g -Wall -Wno-unused-function \
                      -I$(DEVKITPRO)/libctru/include -I$(ROOT)/engine/src -I$(ROOT)/src \
                      -I$(ROOT)/engine/src/runtime -I$(OUT)/gen
 
-# This one reads the game's own data, so it needs the game's headers.
-$(OUT)/ds/src/game/kj_cheats_platinum.o: ENGINE_DS_CFLAGS = $(GAME_CFLAGS)
-$(OUT)/ds/src/game/kj_cheats_platinum.o: $(GAME_GENERATED) | libs
+# These read the game's own data, so they need the game's headers. Those define
+# functions too, so everything but what the files export is made weak.
+GAME_SIDE_OBJS := $(patsubst %,$(OUT)/ds/src/game/%.o,kj_cheats_platinum kj_field_platinum \
+	kj_menu_platinum kj_mon_platinum kj_events_platinum kj_repel_platinum \
+	kj_requests_platinum kj_battle_info_platinum kj_use_another_platinum)
+$(GAME_SIDE_OBJS): ENGINE_DS_CFLAGS = $(GAME_CFLAGS)
+$(GAME_SIDE_OBJS): $(GAME_GENERATED) | libs
 
 $(OUT)/ds/%.o: $(ROOT)/%.c | $(FX_CONST_H)
 	@mkdir -p $(dir $@)
 	@echo "  DS  $(<:$(ROOT)/%=%)"
 	@MSYS2_ARG_CONV_EXCL="$(MSYS2_ARG_CONV_EXCL);-MQ" $(CC) $(ENGINE_DS_CFLAGS) -MMD -MP -MQ"$@" -c $< -o $@
+	$(if $(filter $@,$(GAME_SIDE_OBJS)),@$(OBJCOPY) --wildcard --weaken-symbol='!NitroPort_*' --weaken-symbol='*' $@)
 
 $(OUT)/ctr/%.o: $(ROOT)/%.c $(BUILD_ID_H) | $(FX_CONST_H)
 	@mkdir -p $(dir $@)

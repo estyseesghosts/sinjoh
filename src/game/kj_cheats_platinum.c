@@ -5,6 +5,7 @@
  */
 
 #include <nitro_port_cheats.h>
+#include <nitro_port_menu.h>
 
 #include <nitro.h>
 #include <string.h>
@@ -19,12 +20,14 @@
 #include "bag.h"
 #include "field_overworld_state.h"
 #include "item.h"
+#include "item_use_pokemon.h"
 #include "party.h"
 #include "pc_boxes.h"
 #include "pokemon.h"
 #include "save_player.h"
 #include "savedata.h"
 #include "savedata/save_table.h"
+#include "special_encounter.h"
 #include "system_flags.h"
 #include "trainer_info.h"
 #include "unk_02054884.h"
@@ -97,6 +100,10 @@ int NitroPort_GameBoxMon(int slot) {
     return Party_RemovePokemonBySlotIndex(party, slot);
 }
 
+int NitroPort_GameBoxesAllowed(void) {
+    return !party_is_in_use(SaveData_Ptr());
+}
+
 int NitroPort_GameItemCount(int item) {
     if (item >= MAX_ITEMS) {
         return 0;
@@ -115,4 +122,32 @@ int NitroPort_GameBadges(void) {
 int NitroPort_GameFirstStage(int species) {
     const int first = Pokemon_GetBaseSpeciesFromPersonalData((u16)species);
     return first != 0 ? first : species;
+}
+
+int NitroPort_GameAddItem(int item, int count) {
+    if (item >= MAX_ITEMS) {
+        return FALSE;
+    }
+    return Bag_TryAddItem(SaveData_GetBag(SaveData_Ptr()), (u16)item, (u16)count,
+                          HEAP_ID_APPLICATION);
+}
+
+int NitroPort_GameMoney(void) {
+    return (int)TrainerInfo_Money(SaveData_GetTrainerInfo(SaveData_Ptr()));
+}
+
+void NitroPort_GameAddMoney(int amount) {
+    TrainerInfo_GiveMoney(SaveData_GetTrainerInfo(SaveData_Ptr()), (u32)amount);
+}
+
+void NitroPort_GameHealParty(void) {
+    Party_HealAllMembers(player_party());
+}
+
+int NitroPort_GameRepelSteps(void) {
+    return *SpecialEncounter_GetRepelSteps(SaveData_GetSpecialEncounters(SaveData_Ptr()));
+}
+
+void NitroPort_GameSetRepelSteps(int steps) {
+    *SpecialEncounter_GetRepelSteps(SaveData_GetSpecialEncounters(SaveData_Ptr())) = (u8)steps;
 }

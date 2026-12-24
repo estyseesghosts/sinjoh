@@ -11,6 +11,7 @@ checks = ["line-limit", "fmt", "unbraced", "own-header", "headers", "guards", "f
 fmt = ["src/compat/platinum/include"]
 
 [headers.skip]
+"src/game/kj_field.h" = "needs the game's field/field_system.h"
 "src/compat/platinum/include/badges.h" = "needs a header the game's build generates"
 
 [tests.build-guard]

@@ -84,30 +84,21 @@ Create `sdmc:/3ds/sinjoh/cheats/cheats.txt` and turn on what you want, one per
 line. Without the file, or with a line missing, the game plays as the original.
 It is read once at startup.
 
-```
+```ini
 # on or off
 hm_without_move = on
 type_hints = on
 ```
 
-| Name | What it does |
-| ---- | ------------ |
-| `hm_without_move` | HMs work without being taught, once you have the HM and its badge. Fly and Defog are in the party menu. |
-| `type_hints` | In battle, marks each move after its PP: ↑ super effective, → normal, ↓ not very effective, × no effect. Only against species you have caught, and only by type: abilities can still surprise you. |
-| `fast_text` | Prints a whole page of text at once. |
-| `fast_hp_bars` | HP and Exp. bars move four times as fast. |
-| `fast_heal` | Shortens the Pokémon Center's healing scene. |
-| `always_run` | Runs without holding B; hold B to walk. You still need the Running Shoes. |
-| `walk_through_walls` | Walks through anything on foot. You can leave the map: save first. |
-| `no_low_hp_beep` | Silences the low-HP alarm. |
-| `set_mode` | Always answers as the "Set" battle style: no offer to switch. |
+There are two guides:
 
-Those are built in. Everything else is a script on the SD card, and you can
-write your own: shiny odds, Exp. Points for the whole party, level caps, TMs that
-last, random species and more. Copy the ones you want from
-[engine/cheats](engine/cheats) into the same folder and turn them on in the same
-file. The [cheats guide](engine/cheats/README.md) lists the settings and explains
-how to write one.
+*   The [cheats guide](engine/cheats/README.md) lists every switch and script,
+    their settings, and what they can and can't do.
+*   The [scripting guide](engine/cheats/SCRIPTING.md) explains how to write your
+    own.
+
+Both say where HeartGold and SoulSilver differ from Platinum. The scripts and a
+sample `cheats.txt` are in [engine/cheats](engine/cheats).
 
 ## Layout
 
