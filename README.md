@@ -60,7 +60,14 @@ apps are the open correctness items.
 
 This repository does not contain any game data. You need a 3DS with custom
 firmware (Luma3DS), the Homebrew Launcher, and your own unmodified Platinum
-`.nds`. Python 3.10+ is needed on your PC for one step.
+`.nds`.
+
+The easy route is **johjoh**, the graphical installer in the same release (the
+`.AppImage` on Linux, the `.exe` on Windows). Add your ROM, choose the SD card,
+press Install. It writes the `.3dsx`, the `.pak` and a HOME Menu forwarder CIA
+in one step. It can also set the overworld scale and your cheats.
+
+The manual route needs Python 3.10+ on your PC:
 
 1. Download from the [latest release](../../releases/latest):
    `sinjoh-platinum.3dsx` and `sinjoh-asset-tools.zip`.
@@ -78,11 +85,26 @@ Never share the `.pak` files: they contain your game's data. `sinjoh-platinum-db
 is the measurement build (perf counters on); it is slower and only useful for
 profiling.
 
+## Overworld scale
+
+Create `sdmc:/3ds/sinjoh/config.txt` to choose how the overworld is drawn. The
+file is read once at startup, and only the overworld changes.
+
+```ini
+field_scale = 1x
+```
+
+*   `legacy`, the default: the DS picture at 1.25x.
+*   `1x`: one DS pixel for each 3DS pixel, zoomed out.
+*   `2x`: each DS pixel is four 3DS pixels, zoomed in.
+
 ## Cheats
 
-Create `sdmc:/3ds/sinjoh/cheats/cheats.txt` and turn on what you want, one per
-line. Without the file, or with a line missing, the game plays as the original.
-It is read once at startup.
+Tick Cheats in johjoh, or unzip `sinjoh-cheats.zip` from the release into
+`sdmc:/3ds/sinjoh/`. Then turn on what you want in `cheats/cheats.txt`, one per
+line. With `menu = on` you can do the rest in the game: press SELECT while you
+walk around. Without the file, or with a line missing, the game plays as the original.
+The file is read once at startup.
 
 ```ini
 # on or off
