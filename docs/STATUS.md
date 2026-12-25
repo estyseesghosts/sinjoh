@@ -1,5 +1,13 @@
 # Status
 
+2026-12-24: **retrain `tools/game/hot_order.ld` with the next engine update.**
+pndse `08d7f13` (display capture for Gen V) is not in `engine/` yet, and sinjoh
+has not been built or run with it. In kohjoh the same update left the pictures
+identical but cost 7 to 8% more instruction-cache misses per picture in the cache
+model, because code moved. Expect something similar here. A renamed function also
+drops off the list without an error. The steps are in pndse's
+`docs/link-order.md`.
+
 2026-12-23: sinjoh now runs on [pndse](https://github.com/estyseesghosts/pndse),
 the engine it shares with kohjoh, copied into `engine/` and pinned by
 `engine.lock`. It replaces sinjoh's own, older copy, so sinjoh gets kohjoh's
@@ -11,8 +19,8 @@ geometry writes and whole box tests. NitroSDK 0029 is also a correction:
 
 `python engine/tools/xtask check` runs every check. The release and debug
 programs build. **Not booted yet**, in an emulator or on a console: this
-machine has no Platinum data. The hot-code link order is also still missing,
-because it needs a recorded run.
+machine has no Platinum data. The hot-code link order was missing when this was
+written; it was trained later the same day (`aefa3d5`, then `8a75853`).
 
 2026-11-18: scripted-input handoff, transparent-tile invalidation and the
 blend-pass ordering were repaired. Release and profile builds and the native
