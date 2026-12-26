@@ -141,6 +141,17 @@ void NitroPort_WideObjInvalidate(const void *dest, unsigned size);
  * writes here, for the caches that retain DS memory. */
 void NitroPort_MemoryWritten(const void *dest, unsigned size);
 const int8_t *NitroPort_WideObjOffsets(void);
+/* The linear BG and OBJ VRAM of 2D engine 0 (A) or 1 (B), as mapped now.
+ * Asked for once per publish. Here each is one array; a port that keeps VRAM
+ * by bank may return a copy it brings up to date, and reports what it copied
+ * through NitroPort_MemoryWritten. */
+const unsigned char *NitroPort_VramBgView(int engine);
+const unsigned char *NitroPort_VramObjView(int engine);
+/* Say TRUE while the game arms the same blended display capture every frame
+ * (motion blur), and FALSE when it stops. The engine may then drop a capture
+ * together with a picture it skips. A fade that builds up over a set number of
+ * captures is not one of these. */
+void NitroPort_CaptureRepeats(BOOL repeats);
 
 /* Both screens, each 256x192: what the DS's upper and lower screens show. */
 void NitroPort_RenderScreens(u16 *top, u16 *bottom);

@@ -28,6 +28,12 @@ static void dl_verify(const dl_entry *e, const frame_buf *fb, bool regen) {
         why = "event structure";
     } else if (memcmp(s_rec.events, e->events, e->nevents * 4u) != 0) {
         why = "events";
+    } else if (s_rec.nimports != e->nimports ||
+               (e->nimports != 0 &&
+                memcmp(s_rec.imports, e->imports, e->nimports * sizeof(dl_import)) != 0)) {
+        why = "imports";
+    } else if (memcmp(s_rec.blocks, e->blocks, e->nblocks * sizeof(dl_block)) != 0) {
+        why = "blocks";
     } else {
         for (uint32_t i = 0; i < nv && why == NULL; ++i) {
             const uint32_t *a = (const uint32_t *)&fb->verts[s_rec.v0 + i];
@@ -43,7 +49,7 @@ static void dl_verify(const dl_entry *e, const frame_buf *fb, bool regen) {
             for (uint32_t i = 0; i < bl->nidx; ++i) {
                 const uint32_t live =
                     fb->indices[s_rec.i0 + bl->first_idx + i] - (s_rec.v0 + bl->first_vert);
-                if (live != e->idx[bl->first_idx + i]) {
+                if ((uint16_t)live != e->idx[bl->first_idx + i]) {
                     why = "indices";
                     at = bk;
                     break;

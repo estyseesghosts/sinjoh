@@ -128,6 +128,9 @@ static void set_color_word(uint32_t v) {
 }
 
 static void begin_primitive_word(uint32_t v) {
+    if (s_rec.active) {
+        rec_primitive_start();
+    }
     if (s_attr != s_attr_pending) {
         if ((s_attr ^ s_attr_pending) & 0xFu) {
             normals_changed(); /* light enables: all shade() reads of attr */
@@ -204,6 +207,9 @@ static void execute_body(unsigned op, const uint32_t *p) {
         s_mtx_mode = (int)(p[0] & 3);
         break;
     case 0x11:
+        /* MTX_PUSH takes no parameters; a zero-parameter caller may pass NULL. */
+        stack_op(op, 0);
+        break;
     case 0x12:
     case 0x13:
     case 0x14:

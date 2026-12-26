@@ -1,12 +1,8 @@
 # Status
 
-2026-12-24: **retrain `tools/game/hot_order.ld` with the next engine update.**
-pndse `08d7f13` (display capture for Gen V) is not in `engine/` yet, and sinjoh
-has not been built or run with it. In kohjoh the same update left the pictures
-identical but cost 7 to 8% more instruction-cache misses per picture in the cache
-model, because code moved. Expect something similar here. A renamed function also
-drops off the list without an error. The steps are in pndse's
-`docs/link-order.md`.
+2026-12-25: `engine/` synced to pndse `a199c2e0`, which includes the
+`MTX_PUSH` new-game crash fix. `tools/game/hot_order.ld` was retrained on the
+new engine layout and the release and profile 0.1.1 builds were made from it.
 
 2026-12-23: sinjoh now runs on [pndse](https://github.com/estyseesghosts/pndse),
 the engine it shares with kohjoh, copied into `engine/` and pinned by

@@ -95,6 +95,7 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     }
     /* count <= 0xFFFFF is established above, so the word-copy narrowing and
      * multiplication below are already bounded. */
+    bool words_same = false;
     dl_entry *e = dl_slot(words, (uint32_t)count);
     if (e == NULL) {
 #ifndef HGSS_PROFILE_OFF
@@ -172,15 +173,7 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
             e->key_misses = 1;
         }
 #endif
-        const bool words_same = kj_g3_dl_content_same(e, words, (uint32_t)count);
-#ifndef HGSS_PROFILE_OFF
-        /* A large list whose bytes did not change but whose key missed is
-         * geometry being rebuilt for a state dependency, not new content.
-         * This counts the work Phase B would eliminate if immutability holds. */
-        if (count >= 512u && words_same) {
-            ++s_work.same_words_key_miss;
-        }
-#endif
+        words_same = kj_g3_dl_content_same(e, words, (uint32_t)count);
         if (!words_same) {
 #ifndef HGSS_PROFILE_OFF
             s_dl_cov[DLC_CHANGED] += (uint32_t)count;
@@ -231,8 +224,9 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
 #endif
     const size_t key_bytes = dl_key_size(lit, texgen, reads);
     bool regen = false;
-    if (e->recorded && e->lit == lit && e->texgen == texgen &&
-        dl_key_hit_regen(&e->key, lit, texgen, reads, e->texgen_baked, &regen)) {
+    const bool key_hit = e->recorded && e->lit == lit && e->texgen == texgen &&
+                         dl_key_hit_regen(&e->key, lit, texgen, reads, e->texgen_baked, &regen);
+    if (key_hit) {
         frame_buf *fb = &s_buf[s_build];
         if (fb->frame.vert_count + dl_vertex_bound(e) <= KJ_G3_MAX_VERTS &&
             fb->frame.index_count + e->nidx <= KJ_G3_MAX_INDICES &&
@@ -250,6 +244,11 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
 #ifndef HGSS_PROFILE_OFF
             ++s_dl_hits;
             ++s_work.block_hits;
+            /* Large list replayed with unchanged words: counted here so the
+             * hit never inflates the key-miss tally in the record path. */
+            if (count >= 512u && words_same) {
+                ++s_work.same_words_key_hit;
+            }
 #endif
 #ifndef HGSS_PROFILE_OFF
             s_dl_cov[DLC_HIT] += (uint32_t)count;
@@ -263,6 +262,11 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
         /* State/tests/counts still run; never record unwritten GPU vertices. */
 #ifndef HGSS_PROFILE_OFF
         ++s_work.live_decodes;
+        /* A true key miss outside scene capture still rebuilds geometry; a
+         * capacity fallthrough from a hit does not count here. */
+        if (count >= 512u && words_same && !key_hit) {
+            ++s_work.same_words_key_miss;
+        }
 #endif
         decode_words(words, count);
         return;
@@ -271,7 +275,12 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     dl_key key;
     dl_make_key(&key, lit, texgen, reads);
 #ifndef HGSS_PROFILE_OFF
-    if (e->recorded && !verify && lit && s_dl_key_logs < 32u &&
+    /* A large list whose bytes did not change but whose key missed is
+     * geometry being rebuilt for a state dependency, not new content. */
+    if (count >= 512u && words_same && !key_hit && !verify) {
+        ++s_work.same_words_key_miss;
+    }
+    if (e->recorded && !verify && s_dl_key_logs < 32u &&
         kj_bytes_same(e->words, words, count * 4u)) {
         const uint32_t *a = (const uint32_t *)&key, *b = (const uint32_t *)&e->key;
         const unsigned words = (unsigned)(key_bytes / 4u);
@@ -335,9 +344,15 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     s_rec.active = s_rec.bad = s_rec.has_matrix = s_rec.vecdep = false;
     s_rec.nevents = 0;
     s_rec.nblocks = 0;
+    s_rec.nimports = 0;
+    s_rec.block_import0 = 0;
     s_rec.ntexsrc = 0;
     s_rec.texgen_bad = false;
     s_rec.texgen_pending = false;
+    s_rec.import_source_bad = false;
+    s_rec.import_overflow = false;
+    s_rec.entry_clipver = s_clip_version;
+    s_rec.palette_need = rec_palette_need(words, count);
     s_rec.active = true;
     s_rec.base = words;
     s_rec.v0 = fb->frame.vert_count;
@@ -346,7 +361,7 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     const uint32_t drops0 =
         fb->frame.dropped_verts + fb->frame.dropped_batches + fb->frame.unsupported;
 #ifndef HGSS_PROFILE_OFF
-    uint32_t why_before[6];
+    uint32_t why_before[8];
     memcpy(why_before, s_dl_why, sizeof(why_before));
 #endif
 #ifdef KJ_G3_GPU_LIGHTING
@@ -362,6 +377,9 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     s_bake_lighting = false;
 #endif
     rec_close_block();
+    if (!s_rec.bad) {
+        rec_finalize_runs();
+    }
     s_rec.active = false;
 
     if (fb->frame.dropped_verts + fb->frame.dropped_batches + fb->frame.unsupported != drops0 ||
@@ -402,7 +420,7 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
         e->never = true;
 #ifndef HGSS_PROFILE_OFF
         e->reject_mask = 0;
-        for (unsigned i = 0; i < 6; ++i) {
+        for (unsigned i = 0; i < 8; ++i) {
             if (s_dl_why[i] != why_before[i]) {
                 e->reject_mask |= 1u << i;
             }
@@ -424,6 +442,8 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     if (!dl_reserve((void **)&e->events, &e->cap_events, s_rec.nevents + 1u, 4u) ||
         !dl_reserve((void **)&e->blocks, &e->cap_blocks, s_rec.nblocks + 1u,
                     (uint32_t)sizeof(dl_block)) ||
+        !dl_reserve((void **)&e->imports, &e->cap_imports, s_rec.nimports,
+                    (uint32_t)sizeof(dl_import)) ||
         !dl_reserve((void **)&e->verts, &e->cap_verts, nv, (uint32_t)sizeof(kj_g3_vertex)) ||
         !dl_reserve((void **)&e->idx, &e->cap_idx, ni, 2u)) {
         dl_flush_all(); /* arena full: start over (re-recorded on later calls) */
@@ -432,17 +452,22 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     /* Texgen entries keep per-vertex texgen sources so replay can
      * regenerate texcoords under a changed texture matrix. Only when
      * every recorded vertex captured a source; otherwise the entry
-     * keeps the ordinary rebake-on-matrix-change behavior. */
+     * keeps the ordinary rebake-on-matrix-change behavior. Imported
+     * copies never captured one, so they keep the same rebake path. */
     e->texgen_baked = false;
-    if (texgen && nv != 0 && !s_rec.texgen_bad && s_rec.ntexsrc == nv &&
+    if (texgen && nv != 0 && !s_rec.texgen_bad && s_rec.ntexsrc == nv && s_rec.nimports == 0u &&
         dl_reserve((void **)&e->texsrc, &e->cap_texsrc, nv, (uint32_t)sizeof(*e->texsrc))) {
         memcpy(e->texsrc, s_rec.texsrc, nv * sizeof(*e->texsrc));
         e->texgen_baked = true;
     }
     memcpy(e->events, s_rec.events, s_rec.nevents * 4u);
     memcpy(e->blocks, s_rec.blocks, s_rec.nblocks * sizeof(dl_block));
+    if (s_rec.nimports != 0u) {
+        memcpy(e->imports, s_rec.imports, s_rec.nimports * sizeof(dl_import));
+    }
     e->nevents = s_rec.nevents;
     e->nblocks = s_rec.nblocks;
+    e->nimports = s_rec.nimports;
     e->fixed_clip = !s_rec.has_matrix;
     for (unsigned c = 0; c < 3; ++c) {
         e->lo[c] = INT16_MAX;

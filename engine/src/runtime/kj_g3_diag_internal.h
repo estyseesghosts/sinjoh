@@ -63,7 +63,7 @@ enum {
  *   skipped_producer_fifo       their FIFO words (count)
  *   captured/discarded_scenes   swapped scenes (counts)
  *   discarded_vertices/indices  discarded geometry (counts)
- *   why[6]                      unrecordable reasons (counts)
+ *   why[8]                      unrecordable reasons (counts)
  *   cov[DLC_COUNT]              word coverage per bypass/hit category (words)
  */
 /* Mutually exclusive work census. Compiled out with HGSS_PROFILE_OFF: a normal
@@ -86,9 +86,10 @@ typedef struct kj_g3_work {
     /* Whole-list cull shortcut: snapshots captured lazily and shortcuts
      * taken (their blocks are already in block_cull_skips). */
     uint32_t cull_list_captures, cull_list_hits;
-    /* Large lists whose command words are byte-identical to the recording but
-     * whose dependency key missed: geometry rebuilt due to state churn. */
-    uint32_t same_words_key_miss;
+    /* Large lists (>=512 words) whose command words are byte-identical to
+     * the recording, split by the dependency-key outcome: hit = replayed
+     * unchanged, miss = geometry rebuilt for state churn. */
+    uint32_t same_words_key_hit, same_words_key_miss;
     uint32_t game_frames, pictures;
 } kj_g3_work;
 #endif
@@ -112,7 +113,7 @@ typedef struct kj_g3_diag {
     uint64_t skipped_producer_fifo;
     uint32_t captured_scenes, discarded_scenes;
     uint64_t discarded_vertices, discarded_indices;
-    uint32_t why[6];
+    uint32_t why[8];
     uint32_t cov[DLC_COUNT];
 #ifndef HGSS_PROFILE_OFF
     kj_g3_work work;
