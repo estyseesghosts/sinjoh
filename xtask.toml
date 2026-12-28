@@ -27,6 +27,9 @@ requires = ["cc", "make"]
 [tests.menu-touch]
 command = ["python3", "tests/native/test_menu_touch.py"]
 
+[tests.menu-tick]
+command = ["python3", "tests/native/test_menu_tick.py"]
+
 # The engine's pack reader against this port's pack writer.
 [tests.pack]
 command = ["make", "-C", "engine/src/compat/pak", "test", "TARGET=host", "OUT=../../../../build/pack-test"]

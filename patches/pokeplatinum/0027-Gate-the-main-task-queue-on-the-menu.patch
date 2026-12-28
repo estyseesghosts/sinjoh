@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: pokeplatinum-3ds <noreply@users.noreply.github.com>
+Date: Tue, 13 Oct 2026 12:38:06 -0700
+Subject: [PATCH] Gate the main task queue on the cheats menu (SDK_PORT_3DS)
+
+The port's cheats menu runs as a task in RunApplication inside NitroMain,
+so gating V-blank delivery would freeze the menu too. Gate only the main
+task queue (SysTaskManager_ExecuteTasks(gSystem.mainTaskMgr)) on
+NitroPort_MenuIsOpen(): field and simulation tasks hold while the menu is
+open and resume when it closes. Input, apt, frame publishing and the menu
+task itself keep running.
+---
+ src/main.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+--- a/src/main.c
++++ b/src/main.c
+@@ -36,6 +36,8 @@
+ #define RESET_COMBO (PAD_BUTTON_START | PAD_BUTTON_SELECT | PAD_BUTTON_L | PAD_BUTTON_R)
+ 
+ #ifdef SDK_PORT_3DS
++#include <nitro_port_menu.h>
++
+ // The port draws the screens on other threads (other CPU cores on a 3DS),
+ // from the registers, palettes, OAM and VRAM as they are. After V-blank the
+ // game changes them all for the next picture (the V-blank callback, screen
+@@ -140,7 +142,16 @@
+         if (CommSys_Update()) {
+             CheckHeapCanary();
+             RunApplication();
++#ifdef SDK_PORT_3DS
++            /* The cheats menu runs as a task in RunApplication above. Hold the
++             * field and simulation queue while it is open; input, the frame
++             * loop, apt and the menu's own task keep running. */
++            if (!NitroPort_MenuIsOpen()) {
++                SysTaskManager_ExecuteTasks(gSystem.mainTaskMgr);
++            }
++#else
+             SysTaskManager_ExecuteTasks(gSystem.mainTaskMgr);
++#endif
+             SysTaskManager_ExecuteTasks(gSystem.printTaskMgr);
+ 
+             if (!gSystem.frameCounter) {
+-- 
+2.43.0
