@@ -1,0 +1,216 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: terezi <jules@foxtails.me>
+Date: Mon, 28 Dec 2026 11:00:00 +0000
+Subject: [PATCH] WVR_RESULT_DISABLE and OS_Terminate error screen (SDK_PORT_3DS)
+
+The port's generated WVR stub answers WVR_RESULT_DISABLE when no wireless
+ARM7 exists. WirelessDriver_Init used to turn any non-operating result into
+OS_Terminate, which the engine maps to ending the app and returning to HOME.
+Show the game's own error_message_reset screen instead, including at every
+other OS_Terminate call site in game code, and check WVR_RESULT_DISABLE
+explicitly on the port path so wireless menus fail in-game rather than quit.
+---
+--- a/src/boot.c
++++ b/src/boot.c
+@@ -1,6 +1,8 @@
+ #include "boot.h"
+ 
+ #include <nitro.h>
++
++#include "error_message_reset.h"
+ 
+ #define GAME_CODE_POKEMON_DIAMOND_JP (('A' << 0) | ('D' << 8) | ('A' << 16) | ('J' << 24))
+ #define MAKER_CODE_NINTENDO          (('0' << 0) | ('1' << 8))
+@@ -11,7 +13,11 @@
+ void CheckForMemoryTampering()
+ {
+     if (!FS_IsAvailable()) {
++#ifdef SDK_PORT_3DS
++        ErrorMessageReset_PrintErrorAndReset();
++#else
+         OS_Terminate();
++#endif
+     } else {
+         const CARDRomHeader *sanityHeader;
+ 
+@@ -40,7 +46,11 @@
+ 
+         if (sanityHeader->game_code != GAME_CODE_POKEMON_DIAMOND_JP
+             || sanityHeader->maker_code != MAKER_CODE_NINTENDO) {
+-            OS_Terminate();
++#ifdef SDK_PORT_3DS
++        ErrorMessageReset_PrintErrorAndReset();
++#else
++        OS_Terminate();
++#endif
+         }
+     }
+ }
+--- a/src/main_menu/ov97_02233814.c
++++ b/src/main_menu/ov97_02233814.c
+@@ -1,6 +1,8 @@
+ #include "main_menu/ov97_02233814.h"
+ 
+ #include <nitro.h>
++
++#include "error_message_reset.h"
+ #include <string.h>
+ 
+ #include "main_menu/ov97_02232200.h"
+@@ -47,7 +49,11 @@
+ 
+     if (v0 != WM_ERRCODE_OPERATING) {
+         ov97_022337FC(v0);
+-        OS_Terminate();
++#ifdef SDK_PORT_3DS
++        ErrorMessageReset_PrintErrorAndReset();
++#else
++        OS_Terminate();
++#endif
+         return 0;
+     } else {
+         return 1;
+@@ -217,7 +223,11 @@
+ 
+     if (v0 != WM_ERRCODE_OPERATING) {
+         ov97_022337FC(v0);
+-        OS_Terminate();
++#ifdef SDK_PORT_3DS
++        ErrorMessageReset_PrintErrorAndReset();
++#else
++        OS_Terminate();
++#endif
+         return 0;
+     } else {
+         return 1;
+@@ -232,7 +242,11 @@
+ 
+     if (v0 != WM_ERRCODE_OPERATING) {
+         ov97_022337FC(v0);
+-        OS_Terminate();
++#ifdef SDK_PORT_3DS
++        ErrorMessageReset_PrintErrorAndReset();
++#else
++        OS_Terminate();
++#endif
+         return 0;
+     } else {
+         return 1;
+@@ -247,9 +261,13 @@
+ 
+     if (v0 != WM_ERRCODE_OPERATING) {
+         ov97_022337FC(v0);
+-        OS_Terminate();
+-        return 0;
+-    } else {
+-        return 1;
+-    }
+-}
++#ifdef SDK_PORT_3DS
++        ErrorMessageReset_PrintErrorAndReset();
++#else
++        OS_Terminate();
++#endif
++        return 0;
++    } else {
++        return 1;
++    }
++}
+--- a/src/main_menu/ov97_02238534.c
++++ b/src/main_menu/ov97_02238534.c
+@@ -2,6 +2,8 @@
+ 
+ #include <crypto.h>
+ #include <nitro.h>
++
++#include "error_message_reset.h"
+ #include <nitro/cht.h>
+ #include <nitro/wm.h>
+ #include <string.h>
+@@ -94,7 +96,13 @@
+ 
+ static BOOL ov97_022385A0(void)
+ {
++#ifdef SDK_PORT_3DS
++    if (Unk_ov97_022403F8->unk_11C4 != 4) {
++        ErrorMessageReset_PrintErrorAndReset();
++    }
++#else
+     Unk_ov97_022403F8->unk_11C4 != 4 ? (void)0 : OS_Terminate();
++#endif
+ 
+     ov97_02238534(2);
+ 
+@@ -126,7 +134,13 @@
+     WMErrCode v0;
+     u16 v1;
+ 
++#ifdef SDK_PORT_3DS
++    if ((*Unk_ov97_022403F8).unk_11C4 != 2) {
++        ErrorMessageReset_PrintErrorAndReset();
++    }
++#else
+     (void)(((*Unk_ov97_022403F8).unk_11C4 == 2) || (OS_Terminate(), 0));
++#endif
+ 
+     v1 = WM_GetAllowedChannel();
+ 
+@@ -393,7 +407,13 @@
+ 
+ static BOOL ov97_02238978(void)
+ {
++#ifdef SDK_PORT_3DS
++    if ((*Unk_ov97_022403F8).unk_11C4 != 1) {
++        ErrorMessageReset_PrintErrorAndReset();
++    }
++#else
+     (void)(((*Unk_ov97_022403F8).unk_11C4 == 1) || (OS_Terminate(), 0));
++#endif
+ 
+     ov97_02238534(3);
+ 
+--- a/src/unk_02033200.c
++++ b/src/unk_02033200.c
+@@ -13,6 +13,7 @@
+ #include "communication_information.h"
+ #include "communication_system.h"
+ #include "easy_chat_sentence.h"
++#include "error_message_reset.h"
+ #include "heap.h"
+ #include "system.h"
+ #include "trainer_info.h"
+@@ -184,7 +185,11 @@
+ static void WirelessDriver_InitCallback(void *param0, WVRResult param1)
+ {
+     if (param1 != WVR_RESULT_SUCCESS) {
++#ifdef SDK_PORT_3DS
++        ErrorMessageReset_PrintErrorAndReset();
++#else
+         OS_Terminate();
++#endif
+     } else {
+         (void)0;
+     }
+@@ -204,11 +209,22 @@
+ 
+     sWirelessDriverStatus = WIRELESS_DRIVER_STATUS_CONNECTING;
+ 
++#ifdef SDK_PORT_3DS
++    /* The port's WVR stub reports WVR_RESULT_DISABLE when there is no
++     * wireless ARM7. Show the game's own error screen instead of ending the
++     * app through OS_Terminate. */
++    if (WVR_RESULT_DISABLE == WVR_StartUpAsync(GX_VRAM_ARM7_128_D, WirelessDriver_InitCallback, NULL)) {
++        ErrorMessageReset_PrintErrorAndReset();
++    } else {
++        (void)0;
++    }
++#else
+     if (WVR_RESULT_OPERATING != WVR_StartUpAsync(GX_VRAM_ARM7_128_D, WirelessDriver_InitCallback, NULL)) {
+         OS_Terminate();
+     } else {
+         (void)0;
+     }
++#endif
+ }
+ 
+ BOOL WirelessDriver_IsReady(void)

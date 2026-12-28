@@ -30,6 +30,9 @@ command = ["python3", "tests/native/test_menu_touch.py"]
 [tests.menu-tick]
 command = ["python3", "tests/native/test_menu_tick.py"]
 
+[tests.wifi-stubs]
+command = ["python3", "tests/native/test_wifi_stubs.py"]
+
 # The engine's pack reader against this port's pack writer.
 [tests.pack]
 command = ["make", "-C", "engine/src/compat/pak", "test", "TARGET=host", "OUT=../../../../build/pack-test"]
