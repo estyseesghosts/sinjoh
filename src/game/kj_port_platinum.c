@@ -7,6 +7,7 @@
 #include "kj_port.h"
 
 #include "game/kj_port_hooks.h"
+#include "kj_save_rtc_platinum.h"
 #include "kj_side_rules.h"
 #include "kj_layouts.h"
 
@@ -26,6 +27,7 @@ const kj_port_desc kj_port = {
     .mac_address = {0x00, 0x09, 0xBF, 0x50, 0x33, 0xD5},
     .start = sinjoh_start,
     .draw_lower_screen = sinjoh_draw_lower_screen,
+    .save_rtc_offset = kj_save_rtc_platinum,
 };
 
 /* No screen has a wide layout of its own yet: all draw as the DS does. */

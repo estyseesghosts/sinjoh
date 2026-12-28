@@ -36,6 +36,10 @@ command = ["python3", "tests/native/smdh_package_test.py"]
 [tests.wifi-stubs]
 command = ["python3", "tests/native/test_wifi_stubs.py"]
 
+# The port's Platinum save RTC-offset decoder against the real upstream save code.
+[tests.save-rtc]
+command = ["python3", "tests/native/test_save_rtc_offset.py"]
+
 # The engine's pack reader against this port's pack writer.
 [tests.pack]
 command = ["make", "-C", "engine/src/compat/pak", "test", "TARGET=host", "OUT=../../../../build/pack-test"]
