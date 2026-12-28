@@ -30,6 +30,9 @@ command = ["python3", "tests/native/test_menu_touch.py"]
 [tests.menu-tick]
 command = ["python3", "tests/native/test_menu_tick.py"]
 
+[tests.smdh]
+command = ["python3", "tests/native/smdh_package_test.py"]
+
 [tests.wifi-stubs]
 command = ["python3", "tests/native/test_wifi_stubs.py"]
 

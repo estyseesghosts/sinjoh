@@ -42,6 +42,10 @@ save or a capture may be committed, and the `.pak` must not be shared.
 Launch it from the HOME Menu's homebrew launcher, or install
 `build/forwarder/sinjoh-platinum.cia` once with FBI to start the same
 `sdmc:/3ds/sinjoh-platinum.3dsx` from a HOME Menu icon (`docs/FORWARDER.md`).
+The release `.3dsx` carries a real SMDH built by
+`tools/game/sinjoh_smdh.py` from the repository's original 48x48 and 24x24
+icons in `tools/forwarder/`, with the commit id in the long description. The
+Homebrew Launcher entry reads "Sinjoh Platinum", not a build tag.
 The app logs to
 `sdmc:/3ds/sinjoh/logs/platinum.log`; crashes write `logs/crash.txt`. Pull both
 off the card after the run.
@@ -92,5 +96,9 @@ difference as a hardware bug until it reproduces here.
 - Fog is drawn through the PICA fog unit from the DS's 32-entry density
   table. Alpha-only fog and a fogged rear plane are counted as unsupported.
   The `debug: 128` A/B still needs a scene with visible fogged geometry.
+  The lower-screen fog A/B (frozen-fog frame comparison plus the lower-menu
+  white-screen check from `docs/worklog/2026-11-23-fog.md`) stays on the
+  hardware verification list for S5; S4 makes no fog code change and no
+  hardware claim.
 - The colour grade, sun shadows, edge marking, stereo and 60 fps are
   deliberately excluded for O3DS.

@@ -353,12 +353,13 @@ ENGINE_DS_CFLAGS := $(PORT_CFLAGS) $(NO_IPA_ICF) $(SDK_INCLUDES) -I$(ROOT)/engin
 BUILD_ID_H := $(OUT)/gen/build_id.h
 BUILD_SHA := $(shell git -C $(ROOT) rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 BUILD_DIRTY := $(shell test -n "$$(git -C $(ROOT) status --porcelain 2>/dev/null)" && echo 1 || echo 0)
+BUILD_ID_TAG := sinjoh-$(BUILD_SHA)$(if $(filter 1,$(BUILD_DIRTY)),-dirty,)$(if $(filter 1,$(PROFILE)),-dbg,)
 
 $(BUILD_ID_H): FORCE
 	@mkdir -p $(dir $@)
 	@tmp="$@.new.$$$$"; \
-	printf '/* Generated: the commit this program was built from. */\n#define HGSS_BUILD_ID "sinjoh-%s%s%s"\n#define HGSS_BUILD_SHA "%s"\n#define HGSS_BUILD_DIRTY %s\n' \
-	    '$(BUILD_SHA)' '$(if $(filter 1,$(BUILD_DIRTY)),-dirty,)' '$(if $(filter 1,$(PROFILE)),-dbg,)' '$(BUILD_SHA)' '$(BUILD_DIRTY)' > "$$tmp"; \
+	printf '/* Generated: the commit this program was built from. */\n#define HGSS_BUILD_ID "%s"\n#define HGSS_BUILD_SHA "%s"\n#define HGSS_BUILD_DIRTY %s\n' \
+	    '$(BUILD_ID_TAG)' '$(BUILD_SHA)' '$(BUILD_DIRTY)' > "$$tmp"; \
 	if cmp -s "$$tmp" $@; then rm -f "$$tmp"; else mv "$$tmp" $@; fi
 
 .PHONY: FORCE
@@ -411,6 +412,8 @@ $(WIDEART_O): $(WIDEART_BIN)
 PROGRAM_NAME := $(if $(filter 1,$(PROFILE)),sinjoh-platinum-dbg,sinjoh-platinum)
 PROGRAM_ELF := $(OUT)/$(PROGRAM_NAME).elf
 PROGRAM := $(OUT)/$(PROGRAM_NAME).3dsx
+SMDH := $(PROGRAM_ELF:.elf=.smdh)
+SMDHTOOL := $(DEVKITPRO)/tools/bin/smdhtool
 
 $(PROGRAM_ELF): $(HOT_ORDER) $(ENGINE_DS_OBJS) $(ENGINE_CTR_OBJS) $(SHADER_OBJS) $(WIDEART_O) \
                 $(OVERLAY_TABLE_C:.c=.o) $(GAME_HEADER_DEFS) $(WIFI_STUBS_O) $(LIBNITRO) $(LIBNNS)
@@ -440,7 +443,13 @@ $(OUT)/gen/overlay_table.o: $(OVERLAY_TABLE_C) | libs
 program: $(PROGRAM)
 
 $(PROGRAM): $(PROGRAM_ELF)
-	@$(DEVKITPRO)/tools/bin/3dsxtool $< $@
+	@python3 $(ROOT)/tools/game/sinjoh_smdh.py --tool "$(SMDHTOOL)" \
+	    --build-id "$(BUILD_ID_TAG)" --elf $< --out $(SMDH)
+	@if [ -f "$(SMDH)" ]; then \
+	    $(DEVKITPRO)/tools/bin/3dsxtool $< $@ --smdh=$(SMDH); \
+	else \
+	    $(DEVKITPRO)/tools/bin/3dsxtool $< $@; \
+	fi
 	@python3 $(ROOT)/tools/build_guard.py provenance --tree $(OUT) --artifact $@ --elf $< \
 	    --profile $(PROFILE) --cc $(CC) --flags $(FLAGS_SIG)
 

@@ -3,10 +3,12 @@
 
     python tools/forwarder/make_assets.py
 
-Writes icon.png (48x48) and banner.png (256x128) beside this script. Both are
-original graphics: a dark field, the word SINJOH, and the platinum-red accent
-the game's wide bands use. Run again after changing the design; the checked-in
-PNGs are the build inputs.
+Writes icon.png (48x48), icon-small.png (24x24) and banner.png (256x128)
+beside this script. Both are original graphics: a dark field, the word SINJOH,
+and the platinum-red accent the game's wide bands use. The 24x24 icon is the
+48x48 mark downsampled for the .3dsx SMDH's small icon, the same pair
+kohjoh's K4 release icons use. Run again after changing the design; the
+checked-in PNGs are the build inputs.
 """
 from __future__ import annotations
 
@@ -63,10 +65,19 @@ def banner() -> Image.Image:
     return image
 
 
+def small_icon() -> Image.Image:
+    # smdhtool takes the 24x24 small icon independently of the 48x48 one;
+    # deriving it from the same mark keeps both entries identical in the
+    # Homebrew Launcher and the HOME Menu.
+    return icon().resize((24, 24), Image.Resampling.LANCZOS)
+
+
 def main() -> int:
     icon().save(HERE / "icon.png")
+    small_icon().save(HERE / "icon-small.png")
     banner().save(HERE / "banner.png")
     print(f"wrote {HERE / 'icon.png'}")
+    print(f"wrote {HERE / 'icon-small.png'}")
     print(f"wrote {HERE / 'banner.png'}")
     return 0
 
