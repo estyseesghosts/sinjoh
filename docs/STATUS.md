@@ -1,8 +1,10 @@
 # Status
 
-2026-12-25: `engine/` synced to pndse `a199c2e0`, which includes the
-`MTX_PUSH` new-game crash fix. `tools/game/hot_order.ld` was retrained on the
-new engine layout and the release and profile 0.1.1 builds were made from it.
+2026-12-28: `engine/` synced to pndse `60987064` (`rmqttxms`, the w2c-fixed
+tip) and pinned in `engine.lock`. The compat library Makefile now provides the
+engine src root, so the devkitARM container build passes without port-side
+include additions. `tools/game/hot_order.ld` was retrained on the w2 engine
+layout, and the release and profile 0.1.1 builds were made from it.
 
 2026-12-23: sinjoh now runs on [pndse](https://github.com/estyseesghosts/pndse),
 the engine it shares with kohjoh, copied into `engine/` and pinned by

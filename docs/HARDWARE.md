@@ -15,7 +15,7 @@ sdmc:/3ds/sinjoh/data/platinum.pak
 sdmc:/3ds/sinjoh/data/platinum.manifest.json
 sdmc:/3ds/sinjoh/saves/platinum.sav     (optional: your own dumped save)
 sdmc:/3ds/sinjoh/menu.txt               (optional: "off" for the classic lower screen)
-sdmc:/3ds/sinjoh/script.txt             (leave out: it drives inputs)
+sdmc:/3ds/sinjoh/script.txt             (PROFILE=1 only: it drives inputs; leave out of release runs)
 ```
 
 Both programs read the same `data/`, `saves/` and `logs/` directory, so they can
@@ -46,10 +46,11 @@ The app logs to
 `sdmc:/3ds/sinjoh/logs/platinum.log`; crashes write `logs/crash.txt`. Pull both
 off the card after the run.
 
-Before the run, confirm the emulator build has no `script.txt` staged, no
-`dumps/` directory, and that `menu.txt` says what you want. `PROFILE=1` builds
-print a `[perf]`/`[gpu]`/`[pace]` line every 600 pictures; a release build does
-not, and is the one to play.
+Before a `PROFILE=1` run, confirm the build has no `script.txt` staged, no
+`dumps/` directory, and that `menu.txt` says what you want. Release builds do
+not read `script.txt`, so the caution applies to `PROFILE=1` builds only.
+`PROFILE=1` builds print a `[perf]`/`[gpu]`/`[pace]` line every 600 pictures; a
+release build does not, and is the one to play.
 
 ## First boot
 
