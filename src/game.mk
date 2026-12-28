@@ -367,6 +367,7 @@ FORCE:
 ENGINE_CTR_CFLAGS := -std=gnu11 -O2 -g -Wall -Wno-unused-function $(NO_IPA_ICF) \
                      -ffunction-sections -fdata-sections $(ARM_FLAGS) \
                      $(if $(filter 0,$(PROFILE)),-DHGSS_PROFILE_OFF) \
+                     $(if $(filter 1,$(PROFILE)),-DKJ_DEV_BUILD) \
                      $(if $(filter 1,$(WIDEART_DEBUG)),-DKJ_WIDEART_DEBUG) \
                      -I$(DEVKITPRO)/libctru/include -I$(ROOT)/engine/src -I$(ROOT)/src \
                      -I$(ROOT)/engine/src/runtime -I$(OUT)/gen

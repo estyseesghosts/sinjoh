@@ -36,7 +36,6 @@
 /* Cross-boundary seams declared here so this side never pulls NitroSDK
  * headers (kj_bridge.h keeps the ABI boundary clean). The audio park/resume
  * declarations come from audio/audio.h above. */
-void kj_input_clear(void);
 void kj_ds_force_publish(void);
 void NitroPort_CardFlush(void);
 void NitroPort_TimerClockRestore(void);
@@ -55,6 +54,8 @@ enum {
 };
 static volatile u32 s_apt_events;
 static aptHookCookie s_apt_cookie;
+static int s_argc;
+static char **s_argv;
 
 static void apt_lifecycle_hook(APT_HookType hook, void *param) {
     (void)param;
@@ -166,6 +167,26 @@ static void fatal_screen(const char *title, const char *detail) {
     exit(1);
 }
 
+/* Non-fatal bottom-screen console line in fatal_screen's pattern. The
+ * renderer's first picture draws over it; consoleInit switches the bottom
+ * screen to RGB565 and single buffering, so restore the gfxInitDefault
+ * settings before any C3D work starts. */
+static void console_notice(const char *text) {
+    consoleInit(GFX_BOTTOM, NULL);
+    printf("\x1b[1;1H%s\n\n%s\n", kj_port.name, text);
+    gfxFlushBuffers();
+    gfxSwapBuffers();
+    (void)wait_one_vblank_bounded();
+    gfxSetScreenFormat(GFX_BOTTOM, GSP_BGR8_OES);
+    gfxSetDoubleBuffering(GFX_BOTTOM, true);
+}
+
+/* K4 seam map: the pack is a slow SD read, so present a minimal loading
+ * frame between gfxInitDefault() and kj_ds_open_pack(). */
+static void loading_screen(void) {
+    console_notice("Loading...");
+}
+
 /* Every game thread installs the crash handler (compat platform hook). */
 void NitroPort_PlatformThreadStarted(void) {
     kj_crash_install();
@@ -234,15 +255,19 @@ bool kj_ctr_vblank(void) {
     return true;
 }
 
-void kj_ctr_terminate(void) {
-    kj_log("[app] terminating after %lu V-blanks (%lu GSP wait timeouts)%s",
-           (unsigned long)s_vblank_count, (unsigned long)s_gsp_timeouts,
-           s_closing ? " (close requested)" : "");
+static void ctr_teardown(void) {
     kj_audio_exit();
     kj_renderer_exit();
     kj_log_shutdown();
     romfsExit();
     gfxExit();
+}
+
+void kj_ctr_terminate(void) {
+    kj_log("[app] terminating after %lu V-blanks (%lu GSP wait timeouts)%s",
+           (unsigned long)s_vblank_count, (unsigned long)s_gsp_timeouts,
+           s_closing ? " (close requested)" : "");
+    ctr_teardown();
     exit(0);
 }
 
@@ -264,7 +289,41 @@ static void restore_forwarder_loader(int argc, char **argv) {
     }
 }
 
+/* D3 soft reset (APT CHAINLOAD). aptSetChainloaderToSelf() is libctru's
+ * documented relaunch-to-self: on normal exit aptExit() performs
+ * APT_PrepareToDoApplicationJump + APT_DoApplicationJump. hb:ldr keeps the
+ * 3DSX target and argv, so the relaunched process gets the forwarder's
+ * restore argument again; calling restore_forwarder_loader with the saved
+ * argv here keeps the shared loader config consistent across the jump. */
+static bool ctr_apt_chainload_self(void) {
+    u64 program_id;
+    const Result r = APT_GetProgramID(&program_id);
+
+    if (R_FAILED(r)) {
+        kj_log("[app] soft reset: APT_GetProgramID failed (%08lx); exiting to HOME",
+               (unsigned long)r);
+        return false;
+    }
+    aptSetChainloaderToSelf();
+    kj_log("[app] soft reset: chainloading title %016llx", (unsigned long long)program_id);
+    return true;
+}
+
+void kj_ctr_relaunch(void) {
+    /* OS_ResetSystem reaches here on the game thread, never in the aptHook.
+     * Pending suspend/restore flags belong to the outgoing process; P1's
+     * suspend handling stays on the game thread and is untouched. */
+    s_apt_events = 0;
+    restore_forwarder_loader(s_argc, s_argv);
+    const bool chainload = ctr_apt_chainload_self();
+    kj_log("[app] soft reset%s", chainload ? "" : " (APT unavailable, exit to HOME)");
+    ctr_teardown();
+    exit(0);
+}
+
 int main(int argc, char **argv) {
+    s_argc = argc;
+    s_argv = argv;
     restore_forwarder_loader(argc, argv);
 
     /* O3DS baseline: run at 268 MHz without the L2 even on a New 3DS. */
@@ -291,6 +350,11 @@ int main(int argc, char **argv) {
     kj_crash_test_trigger();
 #endif
 
+/* Development-only SD input overrides: a stray script.txt on SD can drive
+ * the pad, freeze at an end: mark, and turn off culling through debug:. The
+ * shipping default is closed; only a build with KJ_DEV_BUILD loads either
+ * file, so release builds never parse them. */
+#ifdef KJ_DEV_BUILD
     {
         char script[128];
         snprintf(script, sizeof(script), "%s/script.txt", paths->root);
@@ -298,6 +362,7 @@ int main(int argc, char **argv) {
         snprintf(script, sizeof(script), "%s/wide_layouts.txt", paths->root);
         kj_layout_override_load(script);
     }
+#endif
     {
         /* Read once, before any renderer state is created (Task 2). */
         char config[128];
@@ -314,6 +379,7 @@ int main(int argc, char **argv) {
     gfxSet3D(false);
     LightEvent_Init(&s_vblank_event, RESET_ONESHOT);
     gspSetEventCallback(GSPGPU_EVENT_VBlank0, vblank_callback, NULL, false);
+    loading_screen();
 
     const char *pack_error = kj_ds_open_pack(paths->pack_file, paths->manifest_file);
     if (pack_error != NULL) {
@@ -331,6 +397,7 @@ int main(int argc, char **argv) {
     kj_input_init();
     if (!kj_audio_init()) {
         kj_log("[app] audio unavailable (is the DSP firmware dumped?); continuing silent");
+        console_notice("Audio unavailable (is the DSP firmware dumped?); continuing silent.");
     }
     if (!kj_save_backend_init(paths)) {
         gfxExit();
