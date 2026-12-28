@@ -217,9 +217,9 @@ static void composite_world_2x(const kj_g2d_span *c, uint8_t stencil_flags, uint
                         255};
     }
     kj_g2d_blend_off();
-    /* The composite covers the physical display; native window regions must
-     * not reject parts of it. Reapplying windows/stencil to this quad is the
-     * remaining Task 11 composition work. */
+    /* Alpha 0 is absent 3D coverage: discard it so the layers behind BG0 show.
+     * Stencil flags are still approximate (Task 11). */
+    C3D_AlphaTest(true, GPU_GREATER, 0);
     C3D_StencilTest(false, GPU_ALWAYS, 0, 0, 0);
     kj_gpu_draw_quads(first, 1);
     (void)stencil_flags;
@@ -227,10 +227,9 @@ static void composite_world_2x(const kj_g2d_span *c, uint8_t stencil_flags, uint
     (void)window_active;
 }
 
-/* The top screen's 3D (BG0) is drawn wide, but a screen without layout
- * rows keeps its 2D scissored to the DS columns (restore_2d_state). Passes
- * that must reach the side 3D too (windows, BLDY) open the scissor to the
- * wide range there. */
+/* The top screen's 3D (BG0) is drawn wide; without layout rows the 2D stays
+ * scissored to the DS columns (restore_2d_state). Passes that reach the side
+ * 3D too (windows, BLDY) open the scissor to the wide range there. */
 
 /* Window rectangles of a span into stencil bits 4-5. WIN1 first, then
  * WIN0 (WIN0 has priority). Coordinates wrap when x1 > x2 / y1 > y2. */
@@ -569,7 +568,7 @@ static bool text_bg_retained(const kj_g2d_span *c, int bg, drawable *out, drawab
     text_map_range(c, bg, &moff, &mlen);
     const uint8_t *ext = text_ext_src(c, bg);
     const kj_g2d_bg_cache_source src = {key, pal, c->bg_vram, c->bg_vram_size, moff, mlen, ext};
-    if (kj_g2d_bg_cache_matches(lc, &src)) {
+    if (kj_g2d_bg_cache_matches(lc, &src, 16)) {
         layer_drawables(lc, out, edge);
         band->base = lc->band;
         band->count = lc->band_count;
@@ -626,7 +625,7 @@ static bool text_bg_retained(const kj_g2d_span *c, int bg, drawable *out, drawab
     if (rule != NULL) {
         lc->side_count = kj_g2d_side_quads(c, bg, rule, &r);
     }
-    kj_g2d_bg_cache_keep(lc, &src, r.char_lo, r.char_hi);
+    kj_g2d_bg_cache_keep(lc, &src, r.char_lo, r.char_hi, 16);
     if (r.incomplete || edge_incomplete) {
         lc->valid = false;
     }
@@ -655,7 +654,11 @@ static bool objs_retained(const kj_g2d_span *c, drawable sub[9]) {
         memcpy(key + 8, &gen, 4);
     }
     const int8_t *wide_dx = c->in->mem->oam_wide_dx;
-    const bool use_wide_dx = c->battle_obj_anchors && wide_dx != NULL;
+    const bool use_wide_dx = (c->battle_obj_anchors || c->field_player) && wide_dx != NULL;
+    if (c->field_player) {
+        key[7] = 1u + (uint8_t)c->target->world.mode;
+        memcpy(key + 12, &c->in->mem->player_rgb, 4);
+    }
     key[6] = use_wide_dx;
     const kj_g2d_obj_cache_source src = {
         key, oam, use_wide_dx ? wide_dx : NULL, (uint32_t)c->engine * 128u, pal, ext, c->obj_vram};
@@ -813,7 +816,9 @@ static void prepare_span(const kj_g2d_span *c, uint32_t layers, bool retain, pre
             continue;
         }
         pr->bg_text[bg] = !affine && !ext16;
-        if (!affine && !ext16 && retain) {
+        if (retain && (affine || ext16)) {
+            pr->bg_ok[bg] = kj_g2d_affine_bg_retained(c, bg, ext16, &pr->bg[bg]);
+        } else if (!affine && !ext16 && retain) {
             pr->bg_ok[bg] = text_bg_retained(c, bg, &pr->bg[bg], &pr->band[bg], &pr->edge[bg]);
         } else {
             kj_g2d_run r;
@@ -834,6 +839,11 @@ static void prepare_span(const kj_g2d_span *c, uint32_t layers, bool retain, pre
                 prepare_edge(c, bg, &pr->edge[bg]);
             }
             ++kj_g2d_rebuilt_layers;
+#ifndef HGSS_PROFILE_OFF
+            if (affine || ext16) {
+                ++kj_g2d_affine_rebuilt;
+            }
+#endif
         }
 #ifndef HGSS_PROFILE_OFF
         kj_g2d_counters.bg_quads += pr->bg[bg].count;
@@ -879,33 +889,15 @@ static void prepare_span(const kj_g2d_span *c, uint32_t layers, bool retain, pre
  * scissor removes.
  */
 
-/* The text BGs and OBJ whose registers are the same on all 192 lines. */
-static uint32_t steady_layers(const kj_line_regs *lines, int engine) {
-    const uint8_t(*regs)[KJ_LINE_REG_BYTES] = lines->regs[engine];
-    const uint32_t dispcnt = r32(regs[0], 0);
-    const unsigned mode = dispcnt & 7u;
-    uint32_t steady = 0x10u; /* OBJ reads DISPCNT and OAM */
+/* The layers `whole` holds; one that is off or got no memory is not among
+ * them, and the spans build it themselves. */
+static uint32_t prepared_layers(const prepared *whole) {
+    uint32_t layers = whole->obj_ok ? 0x10u : 0u;
 
-    if (mode > 5u) {
-        return 0;
+    for (int bg = 0; bg < 4; ++bg) {
+        layers |= whole->bg_ok[bg] ? 1u << bg : 0u;
     }
-    /* Text BGs by mode: all, 0-2, 0-1, 0-2, 0-1, 0-1. */
-    steady |= mode == 0u ? 0xFu : (mode & 1u) != 0u && mode != 5u ? 0x7u : 0x3u;
-    if ((dispcnt & 8u) != 0u && engine == 0) {
-        steady &= ~1u; /* BG0 is the 3D picture */
-    }
-    for (int y = 1; y < 192 && steady != 0u; ++y) {
-        if (r32(regs[y], 0) != dispcnt) {
-            return 0;
-        }
-        for (int bg = 0; bg < 4; ++bg) {
-            if (r16(regs[y], 0x08 + 2 * bg) != r16(regs[0], 0x08 + 2 * bg) ||
-                r32(regs[y], 0x10 + 4 * bg) != r32(regs[0], 0x10 + 4 * bg)) {
-                steady &= ~(1u << bg);
-            }
-        }
-    }
-    return steady;
+    return layers;
 }
 
 /* The quads of `d` that reach lines [y0, y1), when each quad starts no higher
@@ -968,22 +960,12 @@ static drawable quads_trimmed(const drawable *d, int y0, int y1) {
     return part;
 }
 
-/* The layers `whole` holds; one that is off or got no memory is not among
- * them, and the spans build it themselves. */
-static uint32_t prepared_layers(const prepared *whole) {
-    uint32_t layers = whole->obj_ok ? 0x10u : 0u;
-
-    for (int bg = 0; bg < 4; ++bg) {
-        layers |= whole->bg_ok[bg] ? 1u << bg : 0u;
-    }
-    return layers;
-}
-
 /* Fill in the layers `whole` holds, for the lines of one span. */
 static void take_span_rows(prepared *pr, const prepared *whole, int y0, int y1) {
     for (int bg = 0; bg < 4; ++bg) {
         if (whole->bg_ok[bg]) {
-            pr->bg_ok[bg] = pr->bg_text[bg] = true;
+            pr->bg_ok[bg] = true;
+            pr->bg_text[bg] = whole->bg_text[bg];
             pr->bg[bg] = quads_by_row(&whole->bg[bg], y0, y1);
             pr->edge[bg] = quads_by_row(&whole->edge[bg], y0, y1);
         }
@@ -1147,6 +1129,7 @@ static void draw_span(kj_g2d_span *c, const prepared *pr, bool draw_3d, bool *dr
                     const uint8_t stencil = (uint8_t)((t2 ? 1 : 0) | (t1 && f.mode >= 2 ? 2 : 0));
                     const uint8_t won = kj_g2d_bg0_window_on(&f);
                     const uint8_t wactive = f.windows ? f.active : 0;
+                    kj_g2d_3d_rear_plane(c, &f, stencil);
                     kj_g3d_draw(&shifted, c->screen == KJ_SCREEN_TOP && !c->capture, stencil, won,
                                 wactive);
                     if (world_2x) {
@@ -1215,8 +1198,18 @@ static void draw_span(kj_g2d_span *c, const prepared *pr, bool draw_3d, bool *dr
             }
         }
         if (pr->obj_ok) {
+            if (c->field_player) {
+                /* One fifth of the interface scale is exactly 1/4 pixel.
+                 * A mixed OBJ list keeps its original stencil and depth order. */
+                kj_target subpixel = *c->target;
+                subpixel.scale *= 0.2f;
+                kj_g2d_set_xform(&subpixel);
+            }
             draw_layer(&f, LAYER_OBJ, &pr->obj[p * 2], false);
             draw_layer(&f, LAYER_OBJ, &pr->obj[p * 2 + 1], true);
+            if (c->field_player) {
+                kj_g2d_set_span_xform(c);
+            }
         }
     }
     /* (A Gym Leader's VS wipe darkens the field around its band: the side
@@ -1258,6 +1251,8 @@ static void screen_draw(int screen, int engine, const kj_frame_input *in, const 
     c.obj_vram_size = engine == 0 ? 0x40000u : 0x20000u;
     c.view = view;
     if (screen == KJ_SCREEN_TOP && view == NULL) {
+        c.field_player = in->screen.screen_id == KJ_SCREEN_FIELD && mem->oam_wide_dx &&
+                         memchr(mem->oam_wide_dx + engine * 128, KJ_OBJ_FIELD_PLAYER, 128);
         const kj_layout_row *rows = in->screen.rows[engine];
         uint32_t n = in->screen.row_count[engine];
         bool overridden = kj_layout_override_get(in->screen.screen_id, engine, &rows, &n);
@@ -1370,7 +1365,7 @@ static void screen_draw(int screen, int engine, const kj_frame_input *in, const 
         kj_perf_count(KJ_COUNT_SPANS, 1);
     } else {
         prepared whole;
-        uint32_t steady = single_span ? 0u : steady_layers(&in->lines, engine);
+        uint32_t steady = single_span ? 0u : kj_g2d_steady_layers(&in->lines, engine);
         if (steady != 0u) {
             c.y0 = 0;
             c.y1 = 192;
@@ -1393,6 +1388,12 @@ static void screen_draw(int screen, int engine, const kj_frame_input *in, const 
             prepare_span(&c, ALL_LAYERS & ~steady, false, &pr);
             if (steady != 0u) {
                 take_span_rows(&pr, &whole, y0, y1);
+                if (c.field_player && whole.obj_ok) {
+                    /* OBJ vertices use fifths, BG rows still use DS lines. */
+                    for (int i = 0; i < 8; ++i) {
+                        pr.obj[i] = quads_trimmed(&whole.obj[i], y0 * 5, y1 * 5);
+                    }
+                }
             }
             draw_span(&c, &pr, has_3d, &drew_3d);
 #ifndef HGSS_PROFILE_OFF
@@ -1483,6 +1484,19 @@ void kj_g2d_take_stats(kj_g2d_stats *out) {
     kj_g2d_counters.rebuilt_layers = kj_g2d_rebuilt_layers;
     kj_g2d_counters.char_bytes_compared = kj_g2d_char_bytes_compared;
 #ifndef HGSS_PROFILE_OFF
+    /* Called once per 600-submission window, just before renderer_diag_log
+     * prints its [gpu] lines. */
+    kj_log("[gpu] 600 frames: affine reused %lu rebuilt %lu shifted %lu; rebuild reasons "
+           "transform %lu map %lu tiles %lu palette %lu atlas %lu",
+           (unsigned long)kj_g2d_affine_reused, (unsigned long)kj_g2d_affine_rebuilt,
+           (unsigned long)kj_g2d_affine_shifted,
+           (unsigned long)kj_g2d_affine_reason[KJ_G2D_AFFINE_REBUILD_TRANSFORM],
+           (unsigned long)kj_g2d_affine_reason[KJ_G2D_AFFINE_REBUILD_MAP],
+           (unsigned long)kj_g2d_affine_reason[KJ_G2D_AFFINE_REBUILD_TILES],
+           (unsigned long)kj_g2d_affine_reason[KJ_G2D_AFFINE_REBUILD_PALETTE],
+           (unsigned long)kj_g2d_affine_reason[KJ_G2D_AFFINE_REBUILD_ATLAS]);
+    memset(kj_g2d_affine_reason, 0, sizeof(kj_g2d_affine_reason));
+    kj_g2d_affine_reused = kj_g2d_affine_rebuilt = kj_g2d_affine_shifted = 0;
     memcpy(kj_g2d_counters.wide_key_calls, s_key_calls, sizeof(s_key_calls));
     kj_g2d_counters.wide_key_map_bytes = s_key_map_bytes;
     kj_g2d_counters.wide_key_char_bytes = s_key_char_bytes;

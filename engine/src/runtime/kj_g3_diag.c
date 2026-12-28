@@ -89,6 +89,35 @@ void kj_g3_diag_log(const kj_g3_diag *d) {
                       (unsigned long)w->prefix_hits, (unsigned long)w->prefix_events,
                       (unsigned long)w->prefix_nosplit, (unsigned long)w->prefix_impure,
                       (unsigned long)w->cull_list_captures, (unsigned long)w->cull_list_hits);
+        NitroPort_Log("[g3memo] clip memo store fill %lu drop %lu clip fill %lu hits %lu miss %lu; "
+                      "restore noop %lu; epoch bumps mode0 %lu state-apply %lu swap %lu "
+                      "capture %lu total %lu; proj writes same %lu diff %lu; "
+                      "stackops push %lu pop %lu store %lu restore %lu; "
+                      "muls restore %lu mutate %lu proj %lu snapshot %lu none %lu; "
+                      "restore unread %lu; id hit %lu miss %lu retag %lu",
+                      (unsigned long)w->clip_memo_store_fill,
+                      (unsigned long)w->clip_memo_store_drop, (unsigned long)w->clip_memo_clip_fill,
+                      (unsigned long)w->clip_memo_hits, (unsigned long)w->clip_memo_miss,
+                      (unsigned long)w->restore_noop, (unsigned long)w->epoch_bump_mode0,
+                      (unsigned long)w->epoch_bump_state_apply, (unsigned long)w->epoch_bump_swap,
+                      (unsigned long)w->epoch_bump_capture, (unsigned long)w->epoch_bump_total,
+                      (unsigned long)w->proj_write_same, (unsigned long)w->proj_write_diff,
+                      (unsigned long)w->stackop_push, (unsigned long)w->stackop_pop,
+                      (unsigned long)w->stackop_store, (unsigned long)w->stackop_restore,
+                      (unsigned long)w->mul_reason_restore, (unsigned long)w->mul_reason_mutate,
+                      (unsigned long)w->mul_reason_proj, (unsigned long)w->mul_reason_snapshot,
+                      (unsigned long)w->mul_reason_none, (unsigned long)w->restore_unread,
+                      (unsigned long)w->id_hit, (unsigned long)w->id_miss,
+                      (unsigned long)w->id_retag);
+#if KJ_G3_POOL_OBSERVER
+        /* Opt-in observer: omit the line when compiled out instead of
+         * reporting unreported counters as zeros. */
+        NitroPort_Log("[g3pool] files %lu content repeat %lu new %lu; "
+                      "slot repeat %lu; distinct %lu",
+                      (unsigned long)w->pool_files, (unsigned long)w->pool_content_repeat,
+                      (unsigned long)w->pool_content_new, (unsigned long)w->pool_slot_repeat,
+                      (unsigned long)w->pool_content_distinct);
+#endif
         NitroPort_Log("[g3work] large lists replayed with unchanged words %lu "
                       "(true key misses %lu; misses rebuilt geometry for state churn)",
                       (unsigned long)w->same_words_key_hit, (unsigned long)w->same_words_key_miss);

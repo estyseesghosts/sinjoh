@@ -31,6 +31,7 @@ typedef struct kj_g2d_span {
     const kj_layout_row *rows;
     uint32_t nrows;
     bool battle_obj_anchors;
+    bool field_player; /* OBJ pass uses fifths of a DS pixel for mixed scales */
     /* NULL: the whole target. */
     const kj_g2d_view *view;
     /* Edge-stretched side bands (top screen, no view, no wide layout). */
@@ -67,8 +68,18 @@ static inline uint32_t r32(const uint8_t *regs, unsigned off) {
 /* Retained-layer policy: a layer is reusable only when every byte it
  * consumed is byte-identical. g2d_retained.c owns the caches and their
  * persistent allocations; the orchestrator decides when to build. */
-#define KJ_G2D_CACHE_QUADS 2304u
+/* kj_g2d_affine_extent_for rejects any span needing more than 8192 quads,
+ * and a 64x64-tile text map is 4096 plus its side columns, so 8192 is the
+ * whole range of retainable layers: whatever passes the map-snapshot fit
+ * check always fits the quad buffer. HW-C Dec 27: with 2304 the battle
+ * backdrop (a zoomed affine layer whose extent is 2305..8192 quads)
+ * overflowed on every drawn picture, the overflow cleared the cache, and
+ * each picture rebuilt the whole layer (~10 ms on Old 3DS). */
+#define KJ_G2D_CACHE_QUADS 8192u
 #define KJ_G2D_MAP_MAX 8192u
+/* Text and OBJ compare the first 16 key bytes; affine uses all 64 (matrix,
+ * scroll, span lines, view signature, atlas generation). */
+#define KJ_G2D_CACHE_KEY_BYTES 64u
 /* One 32x8 quad per 8-line row on each side of a 192-line screen. */
 #define KJ_G2D_EDGE_QUADS 48u
 
@@ -84,7 +95,7 @@ typedef struct kj_g2d_art {
 typedef struct kj_g2d_layer_cache {
     /* Compared with VRAM and palette RAM every picture: kj_bytes_same is
      * only fast on word-aligned ranges, so these come before `valid`. */
-    _Alignas(uint32_t) uint8_t key[16];
+    _Alignas(uint32_t) uint8_t key[KJ_G2D_CACHE_KEY_BYTES];
     uint16_t pal[256]; /* the layer's palette (BG or OBJ) as built */
     uint8_t map[KJ_G2D_MAP_MAX];
     bool valid;
@@ -131,6 +142,23 @@ extern kj_g2d_layer_cache kj_g2d_obj_cache[2];
 extern kj_g2d_screen_memo kj_g2d_memo[2];
 extern uint32_t kj_g2d_skipped_screens, kj_g2d_reused_layers, kj_g2d_rebuilt_layers;
 extern uint32_t kj_g2d_char_bytes_compared;
+/* Bumped when the atlas state g2d can observe changes in a way that cannot be
+ * proved identical (an atlas-full build); part of the affine retention key. */
+extern uint32_t kj_g2d_atlas_generation;
+
+enum kj_g2d_affine_rebuild_reason {
+    KJ_G2D_AFFINE_REBUILD_TRANSFORM,
+    KJ_G2D_AFFINE_REBUILD_MAP,
+    KJ_G2D_AFFINE_REBUILD_TILES,
+    KJ_G2D_AFFINE_REBUILD_PALETTE,
+    KJ_G2D_AFFINE_REBUILD_ATLAS,
+    KJ_G2D_AFFINE_REBUILD_REASON_COUNT
+};
+
+#ifndef HGSS_PROFILE_OFF
+extern uint32_t kj_g2d_affine_reused, kj_g2d_affine_rebuilt, kj_g2d_affine_shifted;
+extern uint32_t kj_g2d_affine_reason[KJ_G2D_AFFINE_REBUILD_REASON_COUNT];
+#endif
 
 bool kj_g2d_cache_alloc(kj_g2d_layer_cache *lc);
 /* Lazily acquire the wide-art band quad storage. The retained module owns
@@ -153,7 +181,7 @@ void kj_g2d_map_keep(kj_g2d_layer_cache *lc, const uint8_t *vram, uint32_t vram_
  * from the DS span; the retained module decides validity and owns the copies.
  * All buffers are borrowed for the call only. */
 typedef struct kj_g2d_bg_cache_source {
-    const uint8_t *key;  /* 16 bytes */
+    const uint8_t *key;  /* up to KJ_G2D_CACHE_KEY_BYTES bytes */
     const uint16_t *pal; /* 512 bytes */
     const uint8_t *vram; /* BG VRAM, including the wrapped map address space */
     uint32_t vram_size;
@@ -171,18 +199,39 @@ typedef struct kj_g2d_obj_cache_source {
     const uint8_t *vram; /* OBJ character VRAM */
 } kj_g2d_obj_cache_source;
 
+/* Per-range VRAM watch stamps (P8). INERT BY DEFAULT: no pndse caller
+ * enables them, so adopted wrappers below behave exactly like the exact
+ * comparisons until a port opts in after closing unwatched VRAM writers
+ * (notably FLD3D_CI_DarkenCapturedScreen). A range outside a watched region
+ * is KJ_G2D_WATCH_UNWATCHED and is always compared byte-for-byte. */
+#define KJ_G2D_WATCH_UNWATCHED UINT32_MAX
+extern uint32_t kj_g2d_watch_skipped_bytes;
+void kj_g2d_watch_init(const void *memory, size_t size_bytes);
+void kj_g2d_watch_add(const void *memory, size_t size_bytes);
+void kj_g2d_watch_enable(bool enabled);
+uint32_t kj_g2d_watch_now(void);
+void kj_g2d_watch_written(const void *dest, uint32_t size_bytes);
+uint32_t kj_g2d_watch_latest(const void *range, uint32_t size_bytes);
+/* Adoption wrappers: exact comparisons plus stamp skips when enabled and
+ * every consumed VRAM range is watched and clean. */
+bool kj_g2d_bg_cache_matches_watched(const kj_g2d_layer_cache *lc,
+                                     const kj_g2d_bg_cache_source *src, size_t key_bytes);
+bool kj_g2d_obj_cache_matches_watched(const kj_g2d_layer_cache *lc,
+                                      const kj_g2d_obj_cache_source *src);
+
 /* matches: true only when every saved source byte is unchanged; never mutates
  * the cache. keep: copies the sources into the entry and publishes valid only
  * if the map and character snapshots both succeeded; on failure valid is
  * false and the caller must rebuild. The compositor supplies char_lo/hi. */
-bool kj_g2d_bg_cache_matches(const kj_g2d_layer_cache *lc, const kj_g2d_bg_cache_source *src);
+bool kj_g2d_bg_cache_matches(const kj_g2d_layer_cache *lc, const kj_g2d_bg_cache_source *src,
+                             size_t key_bytes);
 /* tiles_match: the map, the character bytes read and the place of the
  * extended palette are unchanged; registers and colours may not be.
  * keep_colors: take the sources' colours into an entry whose tiles match. */
 bool kj_g2d_bg_tiles_match(const kj_g2d_layer_cache *lc, const kj_g2d_bg_cache_source *src);
 void kj_g2d_bg_keep_colors(kj_g2d_layer_cache *lc, const kj_g2d_bg_cache_source *src);
 void kj_g2d_bg_cache_keep(kj_g2d_layer_cache *lc, const kj_g2d_bg_cache_source *src,
-                          uint32_t char_lo, uint32_t char_hi);
+                          uint32_t char_lo, uint32_t char_hi, size_t key_bytes);
 bool kj_g2d_obj_cache_matches(const kj_g2d_layer_cache *lc, const kj_g2d_obj_cache_source *src);
 void kj_g2d_obj_cache_keep(kj_g2d_layer_cache *lc, const kj_g2d_obj_cache_source *src,
                            uint32_t char_lo, uint32_t char_hi);
@@ -211,6 +260,8 @@ int kj_g2d_phys_x(const kj_target *t, int x);
 int kj_g2d_phys_y(const kj_target *t, int y);
 void kj_g2d_read_fx(const kj_g2d_span *c, kj_g2d_fx *f);
 uint8_t kj_g2d_bg0_window_on(const kj_g2d_fx *f);
+/* The 3D layer's rear plane (CLEAR_COLOR) at BG0 priority (g2d_effects.c). */
+void kj_g2d_3d_rear_plane(const kj_g2d_span *c, const kj_g2d_fx *f, uint8_t stencil_flags);
 void kj_g2d_stencil_write_all(uint8_t ref, uint8_t test_mask);
 void kj_g2d_blend_off(void);
 void kj_g2d_blend_alpha(float eva, float evb);
@@ -226,6 +277,21 @@ const uint8_t *kj_g2d_ext_bg_slot(const kj_frame_input *in, int engine, int slot
 const uint8_t *kj_g2d_ext_obj(const kj_frame_input *in, int engine);
 bool kj_g2d_run_begin(kj_g2d_run *r, uint32_t cap);
 void kj_g2d_run_end(kj_g2d_run *r);
+
+/* The tile range and map bytes an affine BG's build will visit. Shared by the
+ * decoder and the retained check so they cannot disagree about coverage. */
+typedef struct kj_g2d_affine_extent {
+    bool shifted; /* PA = PD = 0x100, PB = PC = 0: integer-step fast path */
+    bool ext;     /* 16-bit map entries with an extended palette */
+    float ox, oy;
+    int tx0, tx1, ty0, ty1;
+    int tiles; /* size / 8 */
+    uint32_t char_base, scr_base;
+    uint32_t map_off, map_len; /* logical VRAM range covering visited map bytes */
+    bool map_fits;             /* map_len <= KJ_G2D_MAP_MAX */
+} kj_g2d_affine_extent;
+bool kj_g2d_affine_extent_for(const kj_g2d_span *c, int bg, bool ext16,
+                              kj_g2d_affine_extent *out);
 
 /* g2d_layers.c: decode one BG/OAM kind into a quad kj_g2d_run. */
 uint32_t kj_g2d_text_bg(const kj_g2d_span *c, int bg, kj_g2d_run *out);
@@ -276,6 +342,12 @@ typedef struct kj_g2d_prepared {
     bool all_reused;
 } kj_g2d_prepared;
 
+/* An affine or extended-affine BG, retained when every byte it consumed is
+ * unchanged. Shares the text layer's cache, snapshots and atlas pinning. */
+bool kj_g2d_affine_bg_retained(const kj_g2d_span *c, int bg, bool ext16, kj_g2d_drawable *out);
+/* Layers whose registers hold still on all 192 lines, including affine layers
+ * with the shifted (identity) matrix and uniform scroll. */
+uint32_t kj_g2d_steady_layers(const kj_line_regs *lines, int engine);
 void kj_g2d_prepare_span(const kj_g2d_span *c, uint32_t layers, bool retain, kj_g2d_prepared *pr);
 void kj_g2d_draw_span(kj_g2d_span *c, const kj_g2d_prepared *pr, bool draw_3d, bool *drew_3d);
 

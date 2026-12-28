@@ -67,6 +67,7 @@ static kj_ds_memory s_memory;
 static u32 s_vblanks;
 static u32 s_publishes;
 static u32 s_last_publish_vblank;
+static bool s_publish_pending;
 static kj_capture_latch s_capture_latch;
 
 static const u32 BANK_LCDC_OFFSET[9] = {
@@ -103,7 +104,7 @@ static void decode_banks(kj_vram_bank banks[9]) {
     }
 }
 
-static void publish(void) {
+static void publish(bool fallback) {
     kj_frame_input in;
 
     /* The per-line registers of this frame: H-blank handlers and DMAs run
@@ -125,6 +126,7 @@ static void publish(void) {
     memset(&in, 0, sizeof(in));
     in.mem = kj_ds_get_memory();
     s_memory.oam_wide_dx = NitroPort_WideObjOffsets();
+    s_memory.player_rgb = kj_g3_player_rgb();
     decode_banks(in.banks);
     s_memory.bg_vram_a = NitroPort_VramBgView(0);
     s_memory.bg_vram_b = NitroPort_VramBgView(1);
@@ -136,6 +138,7 @@ static void publish(void) {
     in.g3 = kj_g3_take_frame();
     in.vblank_count = s_vblanks;
     in.game_frame = ++s_publishes;
+    in.fallback = fallback;
     in.engine_a_on_top = NitroPort_EngineAOnTop() != FALSE;
     /* DISPCAPCNT is armed for the next frame during this V-blank. Latch it
      * and the destination bank's range now; the capture itself runs with the
@@ -169,7 +172,14 @@ void NitroPort_CaptureRepeats(BOOL repeats) {
 }
 
 void NitroPort_VBlankWorkDone(void) {
-    publish();
+    publish(false);
+}
+
+/* After ONRESTORE, force one full publish on the next V-blank: the HOME menu
+ * owned the screens during suspension, so the presented image cannot be
+ * assumed to survive. */
+void kj_ds_force_publish(void) {
+    s_publish_pending = true;
 }
 
 void NitroPort_OnFrame(void) {
@@ -200,8 +210,14 @@ void NitroPort_OnFrame(void) {
     NitroPort_SetButtons(input->keys, FALSE);
     NitroPort_SetTouch(input->touch ? TRUE : FALSE, input->touch_x, input->touch_y);
 
-    if (s_vblanks - s_last_publish_vblank > PUBLISH_GRACE_VBLANKS) {
-        publish();
+    if (s_publish_pending) {
+        s_publish_pending = false;
+        /* Clear the renderer's dry-picture decision from before the suspend
+         * so this publish draws and submits a complete frame. */
+        (void)kj_ctr_capture_next_frame(true);
+        publish(true);
+    } else if (s_vblanks - s_last_publish_vblank > PUBLISH_GRACE_VBLANKS) {
+        publish(true);
     }
 }
 

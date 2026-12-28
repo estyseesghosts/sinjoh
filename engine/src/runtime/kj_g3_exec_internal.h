@@ -21,6 +21,7 @@ static void swap_buffers(uint32_t param) {
     f->verts = fb->verts;
     f->indices = fb->indices;
     f->matrices = fb->matrices;
+    f->matrix_gids = fb->matrix_gids;
     f->batches = fb->batches;
     f->lighting = fb->lighting;
     f->vertex_lights = fb->vert_light;
@@ -61,9 +62,16 @@ static void swap_buffers(uint32_t param) {
     fb = build();
     memset(&fb->frame, 0, sizeof(fb->frame));
     fb->pool_count = 0;
+#if KJ_G3_POOL_OBSERVER
+    kj_g3_pool_shadow_rotate();
+#endif
     s_current_light_gen = 0;
     s_batch = NULL;
     s_cur_gmtx_version = 0;
+#ifndef HGSS_PROFILE_OFF
+    ++s_work.epoch_bump_swap;
+    ++s_work.epoch_bump_total;
+#endif
     matrix_ids_changed();
     s_prim_count = 0;
 }

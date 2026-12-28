@@ -92,13 +92,18 @@ static uint32_t s_held_presents; /* waited for the previous picture to be shown 
 #endif
 static bool s_skipped_last; /* the previous publish skipped its picture */
 static bool s_skip_capture; /* committed before this picture's game work */
+static kj_picture_cadence s_picture_cadence;
+static bool s_cadence_due; /* this publish's cadence observation */
 
 bool kj_ctr_capture_next_frame(bool capture_armed) {
     /* Coffeepot frame-pacing.md: skip building an unstarted picture, keep
      * the tick, never twice in a row. Scripts require every captured frame.
-     * A picture a display capture needs is never skipped (kj_capture_rules.h). */
-    bool skip = kj_capture_skip_picture(capture_armed, kj_pacing_behind(), s_skipped_last,
-                                        kj_script_active(), kj_speed_now());
+     * A picture a display capture needs is never skipped (kj_capture_rules.h).
+     * With the port's 30 Hz option, an established one-VBlank publish cadence
+     * adds the alternate dry slot; field 2+ V-blank publishes and fallback
+     * publishes never gain one. */
+    bool skip = kj_capture_skip_picture_cadence(capture_armed, kj_pacing_behind(), s_skipped_last,
+                                                kj_script_active(), kj_speed_now(), s_cadence_due);
 #ifdef KJ_TEST_SKIP_CAPTURE
     /* Alternating dry ticks for scripted producer correctness QA; a capture
      * frame still runs. */
@@ -130,6 +135,8 @@ static uint32_t s_window_first_game;
 #endif
 
 bool kj_renderer_init(void) {
+    kj_picture_cadence_init(&s_picture_cadence);
+    s_cadence_due = false;
     if (!C3D_Init(CMDBUF_BYTES)) {
         kj_log("[gpu] C3D_Init failed");
         return false;
@@ -414,6 +421,10 @@ static void renderer_diag_collect(renderer_diag *out, const present_frame *f) {
     out->joined_groups = d.joined_groups;
     out->joined_batches = d.joined_batches;
     out->join_declined = d.join_declined;
+    out->union_calls = d.union_calls;
+    out->union_memcmps = d.union_memcmps;
+    out->union_appends = d.union_appends;
+    out->union_full = d.union_full;
     out->tex_uploads = d.tex_uploads;
     out->tex_bytes_compared = d.tex_bytes_compared;
     out->tex_cache_full = d.tex_cache_full;
@@ -533,10 +544,13 @@ static void renderer_run_test_directives(const present_frame *f) {
  * when a queue completes, and GSP carries it out at the next V-blank (libctru
  * gspgpu.c, gspPresentBuffer). A game that is catching up can finish another
  * picture inside that refresh; its transfer would then land in the buffer
- * still being scanned out, which flickers. The count is bounded because no
- * swap completes while another process owns the screens. */
-static void renderer_wait_shown(void) {
+ * still being scanned out, which flickers, a tear Azahar does not model. The
+ * count is bounded because no swap completes while another process owns the
+ * screens. Returns false when a swap is still pending after that bounded
+ * wait, so the caller skips the picture instead of submitting over it. */
+static bool renderer_wait_shown(void) {
     static const GSPGPU_Event VBLANK[2] = {GSPGPU_EVENT_VBlank0, GSPGPU_EVENT_VBlank1};
+    bool shown = true;
 
     for (unsigned screen = 0; screen < 2; ++screen) {
         for (unsigned i = 0; i < 3 && gspIsPresentPending(screen); ++i) {
@@ -545,10 +559,16 @@ static void renderer_wait_shown(void) {
 #endif
             gspWaitForEvent(VBLANK[screen], false);
         }
+        if (gspIsPresentPending(screen)) {
+            shown = false;
+        }
     }
+    return shown;
 }
 
 void kj_ctr_publish_frame(const kj_frame_input *in) {
+    s_cadence_due = kj_picture_cadence_observe(&s_picture_cadence, kj_port.thirty_hz_pictures,
+                                               in->vblank_count, in->fallback);
     if (!s_ready) {
         return;
     }
@@ -591,6 +611,20 @@ void kj_ctr_publish_frame(const kj_frame_input *in) {
      * skipped-picture return above never reaches them, and add-at-close
      * timing leaves no open segment for present_skipped to leak. */
     renderer_complete_previous_queue();
+    /* Skip the picture, keep the tick (coffeepot PICA200/frame-pacing.md):
+     * if the previous swap is still pending after the bounded wait, do not
+     * build or submit a picture that would land in a scanned-out buffer.
+     * C3D_FrameEnd still closes the frame with no targets drawn, so citro3d
+     * requests no swap. Skip at most one picture in a row. */
+    if (!renderer_wait_shown()) {
+        s_skipped_last = true;
+#ifndef HGSS_PROFILE_OFF
+        ++s_skipped_presents;
+#endif
+        C3D_FrameEnd(0);
+        kj_perf_present_skipped(f.game_frame);
+        return;
+    }
     renderer_prepare_frame(&f);
 #ifndef HGSS_PROFILE_OFF
     kj_perf_add(KJ_PERF_PUB_PREPARE, kj_perf_now() - t);
@@ -609,7 +643,6 @@ void kj_ctr_publish_frame(const kj_frame_input *in) {
 #ifndef HGSS_PROFILE_OFF
     t = kj_perf_now();
 #endif
-    renderer_wait_shown();
     C3D_FrameEnd(0);
 #ifndef HGSS_PROFILE_OFF
     kj_perf_add(KJ_PERF_SUBMIT, kj_perf_now() - t);
@@ -624,7 +657,18 @@ void kj_ctr_publish_frame(const kj_frame_input *in) {
     }
     ++s_frames;
 #endif
+    /* Measurement honesty (P8): an empty submission shows the previous
+     * picture again, so it must neither clear a presentation deadline nor
+     * count as presented. */
+#ifndef HGSS_PROFILE_OFF
+    if (s_queue_pending) {
+        kj_perf_publish_end(f.game_frame);
+    } else {
+        kj_perf_publish_empty(f.game_frame);
+    }
+#else
     kj_perf_publish_end(f.game_frame);
+#endif
     renderer_report_window(&f);
     renderer_run_test_directives(&f);
 }

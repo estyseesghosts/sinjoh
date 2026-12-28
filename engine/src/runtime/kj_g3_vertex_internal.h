@@ -9,6 +9,7 @@
 #define KJ_G3_VERTEX_INTERNAL_H
 
 #include "kj_g3_shading_internal.h"
+#include "kj_g3_pool_internal.h"
 
 /* Recording state (one list at a time; lists do not nest). Declared here,
  * before submit_vertex, because recording captures texgen sources there. */
@@ -47,7 +48,10 @@ typedef struct frame_buf {
     kj_g3_vertex *verts;
     uint16_t *indices;
     kj_g3_matrix matrices[KJ_G3_MAX_MATRICES]; /* per-batch palette slices */
-    kj_g3_matrix pool[KJ_G3_MAX_MATRICES];     /* every clip matrix this frame (CPU only) */
+    /* Mirrors matrices index-for-index: entry i holds the frame-pool gid that
+     * produced matrices[i], 0xFFFF for gid-less imported values. */
+    uint16_t matrix_gids[KJ_G3_MAX_MATRICES];
+    kj_g3_matrix pool[KJ_G3_MAX_MATRICES]; /* every clip matrix this frame (CPU only) */
     uint32_t pool_count;
     kj_g3_batch batches[KJ_G3_MAX_BATCHES];
     uint16_t vert_gmtx[KJ_G3_MAX_VERTS]; /* global matrix id per vertex (pool < 65536) */
@@ -159,6 +163,10 @@ void kj_g3_set_capture(bool capture) {
     s_capture_requested = capture;
     if (s_buf[s_build].frame.vert_count == 0 && !s_in_begin) {
         if (s_capture_scene != capture) {
+#ifndef HGSS_PROFILE_OFF
+            ++s_work.epoch_bump_capture;
+            ++s_work.epoch_bump_total;
+#endif
             matrix_ids_changed(); /* a discarded scene's ids name no matrix */
         }
         s_capture_scene = capture;
@@ -212,6 +220,9 @@ static bool current_gmtx(uint32_t *out) {
         s_cur_gmtx = fb->pool_count++;
         s_cur_gmtx_version = s_clip_version;
         if (s_pos_slot != NO_SLOT) {
+#ifndef HGSS_PROFILE_OFF
+            ++s_work.id_retag;
+#endif
             s_slot_matrix_id[s_pos_slot] = s_cur_gmtx;
             s_slot_matrix_epoch[s_pos_slot] = s_matrix_epoch;
         }
@@ -224,9 +235,17 @@ static bool current_gmtx(uint32_t *out) {
 static void use_slot_matrix_id(unsigned i) {
     s_pos_slot = (int)i;
     if (s_slot_matrix_epoch[i] == s_matrix_epoch) {
+#ifndef HGSS_PROFILE_OFF
+        ++s_work.id_hit;
+#endif
         s_cur_gmtx = s_slot_matrix_id[i];
         s_cur_gmtx_version = s_clip_version;
     }
+#ifndef HGSS_PROFILE_OFF
+    else {
+        ++s_work.id_miss;
+    }
+#endif
 }
 
 static const uint8_t EXPAND5[32] = {
@@ -388,8 +407,12 @@ static void rec_primitive_vertex(void) {
     if (!s_rec.active || s_rec.palette_need == 0 || s_batch == NULL || !s_batch_ok) {
         return;
     }
-    const uint32_t group = s_primitive == 0 ? 3u : s_primitive == 1 ? 4u : 0u;
-    if (group != 0u && s_prim_count % group == 0u && !rec_palette_room()) {
+    /* Literal divisors: ARM11 has no hardware divide, so a runtime `% group`
+     * compiles to __aeabi_uidivmod on every recorded vertex. `% 3u` and
+     * `% 4u` become multiply/shift sequences. */
+    const bool group_boundary = s_primitive == 0 ? (s_prim_count % 3u == 0u)
+                              : s_primitive == 1 ? (s_prim_count % 4u == 0u) : false;
+    if (group_boundary && !rec_palette_room()) {
         /* A block draws into one batch: end it before the batch changes. */
         rec_close_block();
         close_batch();
@@ -463,7 +486,11 @@ static int palette_slot(uint32_t gid) {
         return -1;
     }
     if (s_capture_scene) {
+#if KJ_G3_POOL_OBSERVER
+        kj_g3_pool_shadow_file(&fb->pool[gid], count);
+#endif
         fb->matrices[fb->frame.matrix_count] = fb->pool[gid];
+        fb->matrix_gids[fb->frame.matrix_count] = (uint16_t)gid;
     }
     ++fb->frame.matrix_count;
     s_palette_gid[count] = gid;
@@ -497,7 +524,11 @@ static int palette_slot_matrix(const kj_g3_matrix *m) {
         return -1;
     }
     if (s_capture_scene) {
+#if KJ_G3_POOL_OBSERVER
+        kj_g3_pool_shadow_file(m, count);
+#endif
         fb->matrices[fb->frame.matrix_count] = *m;
+        fb->matrix_gids[fb->frame.matrix_count] = 0xFFFFu;
     }
     ++fb->frame.matrix_count;
     s_palette_gid[count] = UINT32_MAX;

@@ -12,6 +12,7 @@
 #include "graphics/g2d/g2d.h"
 #include "graphics/resources/atlas.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -397,103 +398,192 @@ uint32_t kj_g2d_edge_bands(const kj_g2d_span *c, int bg, kj_v2d *v, uint32_t cap
 
 /* ---------------------------------------------------------- affine BGs */
 
-/* Affine and extended-affine (16-bit entry) BGs: map tiles are placed by
- * the inverse of the BG's matrix; only tiles whose texture-space position
- * falls inside the screen's texture-space bounding box are emitted. */
-uint32_t kj_g2d_affine_bg(const kj_g2d_span *c, int bg, bool ext16, kj_g2d_run *out) {
+/* The tile rectangle and the map bytes an affine build will read. Both the
+ * decoder and the retained check use this, so a rebuild always snapshots the
+ * same map bytes the build consumed. */
+bool kj_g2d_affine_extent_for(const kj_g2d_span *c, int bg, bool ext16,
+                              kj_g2d_affine_extent *out) {
+    memset(out, 0, sizeof(*out));
     const unsigned base = bg == 2 ? 0x20 : 0x30;
     const uint16_t cnt = r16(c->regs, 0x08 + 2 * bg);
-    const float pa = (int16_t)r16(c->regs, base + 0) / 256.0f;
-    const float pb = (int16_t)r16(c->regs, base + 2) / 256.0f;
-    const float pc = (int16_t)r16(c->regs, base + 4) / 256.0f;
-    const float pd = (int16_t)r16(c->regs, base + 6) / 256.0f;
-    int32_t rx = (int32_t)(r32(c->regs, base + 8) << 4) >> 4;
-    int32_t ry = (int32_t)(r32(c->regs, base + 12) << 4) >> 4;
-    const float ox = rx / 256.0f, oy = ry / 256.0f;
-    const int size = 128 << (cnt >> 14);
-    const bool wrap = (cnt & 0x2000) != 0;
-    const bool bpp8 = true;
-    uint32_t char_base = ((cnt >> 2) & 15u) * 0x4000u;
-    uint32_t scr_base = ((cnt >> 8) & 31u) * 0x800u;
+    const int16_t pa_r = (int16_t)r16(c->regs, base + 0);
+    const int16_t pb_r = (int16_t)r16(c->regs, base + 2);
+    const int16_t pc_r = (int16_t)r16(c->regs, base + 4);
+    const int16_t pd_r = (int16_t)r16(c->regs, base + 6);
+    const float pa = pa_r / 256.0f, pb = pb_r / 256.0f;
+    const float pc = pc_r / 256.0f, pd = pd_r / 256.0f;
+    const int32_t rx = (int32_t)(r32(c->regs, base + 8) << 4) >> 4;
+    const int32_t ry = (int32_t)(r32(c->regs, base + 12) << 4) >> 4;
+    out->ox = rx / 256.0f;
+    out->oy = ry / 256.0f;
+#ifndef KJ_G2D_AFFINE_GENERAL_ONLY
+    out->shifted = pa_r == 0x100 && pb_r == 0 && pc_r == 0 && pd_r == 0x100;
+#endif
+    out->ext = ext16 && (c->dispcnt & (1u << 30)) != 0;
+    out->tiles = (128 << (cnt >> 14)) / 8;
+    out->char_base = ((cnt >> 2) & 15u) * 0x4000u;
+    out->scr_base = ((cnt >> 8) & 31u) * 0x800u;
     if (c->engine == 0) {
-        char_base += ((c->dispcnt >> 24) & 7u) * 0x10000u;
-        scr_base += ((c->dispcnt >> 27) & 7u) * 0x10000u;
+        out->char_base += ((c->dispcnt >> 24) & 7u) * 0x10000u;
+        out->scr_base += ((c->dispcnt >> 27) & 7u) * 0x10000u;
     }
-    const bool ext = ext16 && (c->dispcnt & (1u << 30));
     const uint32_t mask = c->bg_vram_size - 1u;
     const float det = pa * pd - pb * pc;
     if (fabsf(det) < 1e-6f) {
-        return 0;
+        return false;
     }
-    /* screen = inv * (tex - origin) */
-    const float ia = pd / det, ib = -pb / det, ic = -pc / det, id = pa / det;
-
     /* texture-space bounds of the span */
     float tminx = 1e9f, tmaxx = -1e9f, tminy = 1e9f, tmaxy = -1e9f;
-    const float cx[4] = {0, 256, 0, 256},
-                cy[4] = {(float)c->y0, (float)c->y0, (float)c->y1, (float)c->y1};
-    for (int i = 0; i < 4; ++i) {
-        const float tx = ox + pa * cx[i] + pb * cy[i];
-        const float ty = oy + pc * cx[i] + pd * cy[i];
-        tminx = fminf(tminx, tx);
-        tmaxx = fmaxf(tmaxx, tx);
-        tminy = fminf(tminy, ty);
-        tmaxy = fmaxf(tmaxy, ty);
+    if (out->shifted) {
+        tminx = out->ox;
+        tmaxx = out->ox + 256.0f;
+        tminy = out->oy + (float)c->y0;
+        tmaxy = out->oy + (float)c->y1;
+    } else {
+        const float cx[4] = {0, 256, 0, 256},
+                    cy[4] = {(float)c->y0, (float)c->y0, (float)c->y1, (float)c->y1};
+        for (int i = 0; i < 4; ++i) {
+            const float tx = out->ox + pa * cx[i] + pb * cy[i];
+            const float ty = out->oy + pc * cx[i] + pd * cy[i];
+            tminx = fminf(tminx, tx);
+            tmaxx = fmaxf(tmaxx, tx);
+            tminy = fminf(tminy, ty);
+            tmaxy = fmaxf(tmaxy, ty);
+        }
     }
     int tx0 = (int)floorf(tminx / 8.0f) - 1, tx1 = (int)floorf(tmaxx / 8.0f) + 1;
     int ty0 = (int)floorf(tminy / 8.0f) - 1, ty1 = (int)floorf(tmaxy / 8.0f) + 1;
-    const int tiles = size / 8;
-    if (!wrap) {
+    if ((cnt & 0x2000u) == 0) {
         if (tx0 < 0) {
             tx0 = 0;
         }
         if (ty0 < 0) {
             ty0 = 0;
         }
-        if (tx1 > tiles - 1) {
-            tx1 = tiles - 1;
+        if (tx1 > out->tiles - 1) {
+            tx1 = out->tiles - 1;
         }
-        if (ty1 > tiles - 1) {
-            ty1 = tiles - 1;
+        if (ty1 > out->tiles - 1) {
+            ty1 = out->tiles - 1;
         }
     }
     if (tx1 < tx0 || ty1 < ty0) {
-        return 0;
+        return false;
     }
-    uint32_t n = (uint32_t)((tx1 - tx0 + 1) * (ty1 - ty0 + 1));
-    if (n > 8192u) {
+    const uint32_t n = (uint32_t)((tx1 - tx0 + 1) * (ty1 - ty0 + 1));
+    if (n > KJ_G2D_CACHE_QUADS) {
 #ifndef HGSS_PROFILE_OFF
         ++kj_g2d_counters.unsupported_modes;
 #endif
+        return false;
+    }
+    out->tx0 = tx0;
+    out->tx1 = tx1;
+    out->ty0 = ty0;
+    out->ty1 = ty1;
+
+    /* The visit order is row-major over a wrapped rectangle in tile space.
+     * Its flat byte range from the first visited entry to the last covers
+     * every map byte the decoder reads; when the rectangle wraps inside the
+     * map, snapshot the whole map instead of missing the wrapped part. */
+    const uint32_t step = ext16 ? 2u : 1u;
+    const uint32_t tile_count = (uint32_t)out->tiles;
+    const uint32_t map_total = tile_count * tile_count * step;
+    const uint32_t txm = (uint32_t)tx0 & (tile_count - 1u);
+    const uint32_t tym = (uint32_t)ty0 & (tile_count - 1u);
+    const uint32_t lx = (uint32_t)(tx1 - tx0 + 1), ly = (uint32_t)(ty1 - ty0 + 1);
+    const uint32_t first = tym * tile_count + txm;
+    const uint32_t span = (tile_count * (ly - 1u) + lx) * step;
+    if (lx >= tile_count || ly >= tile_count || first > map_total || span > map_total - first) {
+        out->map_off = out->scr_base & mask;
+        out->map_len = map_total;
+    } else {
+        out->map_off = (out->scr_base + first * step) & mask;
+        out->map_len = span;
+    }
+    out->map_fits = out->map_len <= KJ_G2D_MAP_MAX;
+    return true;
+}
+
+/* Affine and extended-affine (16-bit entry) BGs: map tiles are placed by
+ * the inverse of the BG's matrix; only tiles whose texture-space position
+ * falls inside the screen's texture-space bounding box are emitted. */
+uint32_t kj_g2d_affine_bg(const kj_g2d_span *c, int bg, bool ext16, kj_g2d_run *out) {
+    kj_g2d_affine_extent e;
+    if (!kj_g2d_affine_extent_for(c, bg, ext16, &e)) {
         return 0;
     }
+    const bool bpp8 = true;
+    const uint32_t mask = c->bg_vram_size - 1u;
+    const int tx0 = e.tx0, tx1 = e.tx1, ty0 = e.ty0, ty1 = e.ty1;
+    const int tiles = e.tiles;
+    const uint32_t char_base = e.char_base, scr_base = e.scr_base;
+    const bool ext = e.ext;
+    const unsigned base = bg == 2 ? 0x20 : 0x30;
+    const float pa = (int16_t)r16(c->regs, base + 0) / 256.0f;
+    const float pb = (int16_t)r16(c->regs, base + 2) / 256.0f;
+    const float pc = (int16_t)r16(c->regs, base + 4) / 256.0f;
+    const float pd = (int16_t)r16(c->regs, base + 6) / 256.0f;
+    const float det = pa * pd - pb * pc;
+    /* screen = inv * (tex - origin) */
+    const float ia = pd / det, ib = -pb / det, ic = -pc / det, id = pa / det;
+    const float ox = e.ox, oy = e.oy;
+    const uint32_t n = (uint32_t)((tx1 - tx0 + 1) * (ty1 - ty0 + 1));
     if (!kj_g2d_run_begin(out, n)) {
         return 0;
     }
-    for (int ty = ty0; ty <= ty1; ++ty) {
+    if (n > out->cap) {
+        out->incomplete = true; /* retained quad buffer is smaller than the map */
+    }
+    /* HW-C Dec 27, battle windows 18-20: thousands of quads per picture.
+     * During this synchronous run VRAM and the palette mapping are fixed.
+     * An atlas hit pins its slot for the frame (atlas.c, find_free_slot).
+     * Avoid rescanning 64 bytes on repeated tiles, including blank tiles.
+     * A collision falls through to the full lookup. Never retain across spans. */
+    uint16_t keys[64] = {0};
+    kj_tile_ref refs[64];
+    const unsigned tile_mask = (unsigned)tiles - 1u;
+    for (int ty = ty0; ty <= ty1 && out->count < out->cap; ++ty) {
+        const int mty = (int)((unsigned)ty & tile_mask);
+        bool have_prev = false;
+        float prev_right_px = 0;
         for (int tx = tx0; tx <= tx1; ++tx) {
-            const int mtx = ((tx % tiles) + tiles) % tiles;
-            const int mty = ((ty % tiles) + tiles) % tiles;
+            if (out->count >= out->cap) {
+                break;
+            }
+            const int mtx = (int)((unsigned)tx & tile_mask);
             uint32_t tile;
             bool hf = false, vf = false;
             int pbank = 0;
             if (ext16) {
                 const uint32_t a = (scr_base + (uint32_t)(mty * tiles + mtx) * 2u) & mask;
-                const uint16_t e = (uint16_t)(c->bg_vram[a] | (c->bg_vram[a + 1] << 8));
-                tile = e & 0x3FFu;
-                hf = (e >> 10) & 1;
-                vf = (e >> 11) & 1;
-                pbank = e >> 12;
+                const uint16_t e16 = (uint16_t)(c->bg_vram[a] | (c->bg_vram[a + 1] << 8));
+                tile = e16 & 0x3FFu;
+                hf = (e16 >> 10) & 1;
+                vf = (e16 >> 11) & 1;
+                pbank = e16 >> 12;
             } else {
                 tile = c->bg_vram[(scr_base + (uint32_t)(mty * tiles + mtx)) & mask];
             }
             const uint32_t toff = (char_base + tile * 64u) & mask;
-            uint32_t pal_id;
-            kj_palette *pal = ext ? pal_ext_bg(c->in, c->engine, bg, pbank, &pal_id)
-                                  : pal_256(c->in, c->engine, 0, &pal_id);
-            const kj_tile_ref t = kj_atlas_tile((uint32_t)(c->engine * 2), c->bg_vram + toff, toff,
-                                                bpp8, pal, pal_id);
+            /* Ten tile bits and four palette bits. Flips affect only UVs. */
+            const uint16_t key = (uint16_t)(1u + tile + (ext ? (unsigned)pbank << 10 : 0u));
+            const unsigned slot = tile & 63u;
+            if (keys[slot] != key) {
+                uint32_t pal_id;
+                kj_palette *pal = ext ? pal_ext_bg(c->in, c->engine, bg, pbank, &pal_id)
+                                      : pal_256(c->in, c->engine, 0, &pal_id);
+                refs[slot] = kj_atlas_tile((uint32_t)(c->engine * 2), c->bg_vram + toff, toff,
+                                           bpp8, pal, pal_id);
+                keys[slot] = refs[slot].valid ? key : 0;
+            }
+            const kj_tile_ref t = refs[slot];
+            run_note(out, t.valid ? t.slot : 0u, toff, 64u);
+            if (!t.valid) {
+                out->incomplete = true; /* atlas full: never retain */
+            }
             if (!t.valid || t.transparent) {
+                have_prev = false;
                 continue;
             }
             /* corners in texture space -> screen */
@@ -513,14 +603,32 @@ uint32_t kj_g2d_affine_bg(const kj_g2d_span *c, int bg, bool ext16, kj_g2d_run *
             const float px[4] = {tx * 8.0f, tx * 8.0f + 8, tx * 8.0f, tx * 8.0f + 8};
             const float py[4] = {ty * 8.0f, ty * 8.0f, ty * 8.0f + 8, ty * 8.0f + 8};
             const int16_t uu[4] = {u0, u1, u0, u1}, vv[4] = {v0, v0, v1, v1};
+            /* Reuse the previous tile's right corners as this tile's left
+             * corners. The float comparison proves the shared coordinate is
+             * bit-identical; a skipped tile clears have_prev, and flips touch
+             * only texcoords. Cuts lroundf calls from 8 to 4 per adjacent
+             * tile (battle-entry profile: ~693k instructions/picture in
+             * lroundf). */
+            const bool share_left = have_prev && prev_right_px == px[0];
+            if (share_left) {
+                const kj_v2d *prev = v - 4;
+                v[0].x = prev[1].x;
+                v[0].y = prev[1].y;
+                v[2].x = prev[3].x;
+                v[2].y = prev[3].y;
+            }
             for (int k = 0; k < 4; ++k) {
-                const float dx = px[k] - ox, dy = py[k] - oy;
-                v[k].x = (int16_t)lroundf(ia * dx + ib * dy);
-                v[k].y = (int16_t)lroundf(ic * dx + id * dy);
+                if (!share_left || k == 1 || k == 3) {
+                    const float dx = px[k] - ox, dy = py[k] - oy;
+                    v[k].x = (int16_t)lroundf(ia * dx + ib * dy);
+                    v[k].y = (int16_t)lroundf(ic * dx + id * dy);
+                }
                 v[k].u = uu[k];
                 v[k].v = vv[k];
                 v[k].r = v[k].g = v[k].b = v[k].a = 255;
             }
+            prev_right_px = px[1];
+            have_prev = true;
             ++out->count;
         }
     }
@@ -591,14 +699,17 @@ uint32_t kj_g2d_objs(const kj_g2d_span *c, int prio, bool semi, kj_g2d_run *out)
             /* OBJS rows move a sprite by its middle; the wide screen shows
              * DS columns -32..287. OAM itself is never rewritten. */
             if (c->battle_obj_anchors && c->in->mem->oam_wide_dx) {
-                x += c->in->mem->oam_wide_dx[c->engine * 128 + i];
+                const int dx = c->in->mem->oam_wide_dx[c->engine * 128 + i];
+                x += dx == KJ_OBJ_FIELD_PLAYER ? 0 : dx;
             } else {
                 x += kj_layout_obj_dx(c->rows, c->nrows, x + bw / 2, y + bh / 2);
             }
             x_lo = KJ_LAYOUT_LEFT;
             x_hi = KJ_LAYOUT_RIGHT;
         }
-        if (y >= c->y1 || y + bh <= c->y0 || x >= x_hi || x + bw <= x_lo) {
+        const bool player = c->field_player && prio >= 0 &&
+                            c->in->mem->oam_wide_dx[c->engine * 128 + i] == KJ_OBJ_FIELD_PLAYER;
+        if (!player && (y >= c->y1 || y + bh <= c->y0 || x >= x_hi || x + bw <= x_lo)) {
             continue;
         }
         const bool bpp8 = (a0 & 0x2000) != 0;
@@ -677,6 +788,24 @@ uint32_t kj_g2d_objs(const kj_g2d_span *c, int prio, bool semi, kj_g2d_run *out)
                         v[k].u = uu[k];
                         v[k].v = vv[k];
                         v[k].r = v[k].g = v[k].b = v[k].a = 255;
+                    }
+                }
+                if (c->field_player && prio >= 0) {
+                    /* Keep OBJ-window masks in ordinary DS units. Scale the
+                     * whole trainer about the DS screen centre, including
+                     * offsets between the pieces of a multi-cell animation. */
+                    const int scale = !player ? 5 :
+                        c->target->world.mode == KJ_FIELD_SCALE_1X ? 4 :
+                        c->target->world.mode == KJ_FIELD_SCALE_2X ? 8 : 5;
+                    for (int k = 0; k < 4; ++k) {
+                        v[k].x = (int16_t)(640 + (v[k].x - 128) * scale);
+                        v[k].y = (int16_t)(480 + (v[k].y - 96) * scale);
+                        if (player) {
+                            const uint32_t rgb = c->in->mem->player_rgb;
+                            v[k].r = (uint8_t)rgb;
+                            v[k].g = (uint8_t)(rgb >> 8);
+                            v[k].b = (uint8_t)(rgb >> 16);
+                        }
                     }
                 }
                 ++out->count;

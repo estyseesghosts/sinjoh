@@ -15,6 +15,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Frame matrix pool content observer. Opt in with -DKJ_G3_POOL_DIAG; off by
+ * default, and HGSS_PROFILE_OFF always disables it. One derived switch keeps
+ * the observer, its counters and its report line in step. */
+#if defined(KJ_G3_POOL_DIAG) && !defined(HGSS_PROFILE_OFF)
+#define KJ_G3_POOL_OBSERVER 1
+#else
+#define KJ_G3_POOL_OBSERVER 0
+#endif
+
 /* Bounded attribution of sampled FIFO calls; stored by the engine. */
 #define DL_PROFILE_SLOTS 512u
 #define KJ_G3_DIAG_TOP 20u
@@ -90,6 +99,28 @@ typedef struct kj_g3_work {
      * the recording, split by the dependency-key outcome: hit = replayed
      * unchanged, miss = geometry rebuilt for state churn. */
     uint32_t same_words_key_hit, same_words_key_miss;
+    /* Diagnostic counters for the clip-product memo, matrix id epochs and
+     * position-mode stack opcodes (all profile-gated at their increment sites). */
+    uint32_t clip_memo_store_fill, clip_memo_store_drop, clip_memo_clip_fill;
+    uint32_t clip_memo_hits, clip_memo_miss, restore_noop;
+    uint32_t epoch_bump_mode0, epoch_bump_state_apply, epoch_bump_swap;
+    uint32_t epoch_bump_capture, epoch_bump_total;
+    uint32_t proj_write_same, proj_write_diff;
+    uint32_t stackop_push, stackop_pop, stackop_store, stackop_restore;
+    /* Clip-product muls by the dirtying reason, restores whose product was
+     * never read, and matrix-id memo hit/miss/retag rates. */
+    uint32_t mul_reason_restore, mul_reason_mutate, mul_reason_proj;
+    uint32_t mul_reason_snapshot, mul_reason_none;
+    uint32_t restore_unread;
+    uint32_t id_hit, id_miss, id_retag;
+#if KJ_G3_POOL_OBSERVER
+    /* Frame matrix list filings: content repeated from the previous
+     * SWAP_BUFFERS window and palette-slot stability for that repeated
+     * content. Hash collisions and bucket evictions make these counts
+     * approximate. */
+    uint32_t pool_files, pool_content_repeat, pool_content_new;
+    uint32_t pool_slot_repeat, pool_content_distinct;
+#endif
     uint32_t game_frames, pictures;
 } kj_g3_work;
 #endif

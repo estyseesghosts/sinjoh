@@ -44,11 +44,12 @@ static void set_view_xform(const kj_target *t, const kj_g2d_view *v) {
 
 void kj_g2d_set_span_xform(const kj_g2d_span *c) {
     if (c->capture) {
-        /* Unrotated capture surface: DS pixels map 1:1 to capture texels
-         * (the viewport clips the screen region the capture size takes). */
+        /* Unrotated capture surface: DS pixels map 1:1 to capture texels, or
+         * by the interface scale when the surface is the whole field view. */
         const float w = (float)c->target->width;
         const float h = (float)c->target->height;
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, kj_gpu_uloc_2d_xform(), 2.0f / w, -1.0f, -2.0f / h, 1.0f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, kj_gpu_uloc_2d_xform(), 2.0f * c->target->scale / w,
+                      2.0f * c->target->offset_x / w - 1.0f, -2.0f * c->target->scale / h, 1.0f);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, kj_gpu_uloc_2d_uvscale(),
                       1.0f / (KJ_ATLAS_SIZE * KJ_ATLAS_UV_UNIT),
                       -1.0f / (KJ_ATLAS_SIZE * KJ_ATLAS_UV_UNIT), 0.0f, 1.0f);
@@ -402,4 +403,84 @@ void kj_g2d_view_clear(const kj_g2d_span *c, uint32_t rgba, uint8_t stencil) {
     C3D_StencilTest(true, GPU_ALWAYS, stencil, 0, 0xFF);
     C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
     kj_gpu_draw_quads(first, 1);
+}
+
+static uint8_t rear_expand5(uint32_t v) {
+    const uint32_t c = v & 31u;
+    return (uint8_t)((c << 3) | (c >> 2));
+}
+
+/* Whether any active window region lets BG0 (the 3D layer) show. */
+static bool rear_region_visible(const kj_g2d_fx *f) {
+    if (!f->windows) {
+        return true;
+    }
+    for (int region = 0; region < 4; ++region) {
+        if ((f->active & (1u << region)) != 0 && (f->region_enable[region] & 1u) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The 3D layer's rear plane (CLEAR_COLOR) at BG0's priority. The active world
+ * surface receives the clear RGB; the 5-bit alpha only separates transparent
+ * (0: draw nothing) from opaque here. Window regions restrict the quad to
+ * where BG0 shows, and its stencil bits carry the layer's effect flags. */
+void kj_g2d_3d_rear_plane(const kj_g2d_span *c, const kj_g2d_fx *f, uint8_t stencil_flags) {
+    const kj_g3_frame *g3 = c->in != NULL ? c->in->g3 : NULL;
+    if (g3 == NULL || ((g3->clear_color >> 16) & 31u) == 0u || !rear_region_visible(f)) {
+        return;
+    }
+    int left = 0, width, height;
+    if (c->capture) {
+        left = -(int)(c->target->offset_x / c->target->scale);
+        width = c->target->width;
+        height = c->target->height;
+    } else {
+        width = c->target->world.surface_w;
+        height = c->target->world.surface_h;
+    }
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    uint32_t first;
+    kj_v2d *v = kj_gpu_quads_alloc(1, &first);
+    if (v == NULL) {
+        return;
+    }
+    const uint32_t cc = g3->clear_color;
+    const uint8_t cr = rear_expand5(cc), cg = rear_expand5(cc >> 5);
+    const uint8_t cb = rear_expand5(cc >> 10), ca = rear_expand5(cc >> 16);
+    v[0] = (kj_v2d){(int16_t)left, 0, 0, 0, cr, cg, cb, ca};
+    v[1] = (kj_v2d){(int16_t)width, 0, 0, 0, cr, cg, cb, ca};
+    v[2] = (kj_v2d){(int16_t)left, (int16_t)height, 0, 0, cr, cg, cb, ca};
+    v[3] = (kj_v2d){(int16_t)width, (int16_t)height, 0, 0, cr, cg, cb, ca};
+    if (c->capture) {
+        kj_gpu_use_program(KJ_PROGRAM_2D_CAP);
+        kj_g2d_set_span_xform(c);
+    } else {
+        kj_gpu_use_program(KJ_PROGRAM_2D);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, kj_gpu_uloc_2d_xform(), -2.0f / (float)height, 1.0f,
+                      -2.0f / (float)width, 1.0f);
+    }
+    kj_gpu_tev_vertex_color();
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_CullFace(GPU_CULL_NONE);
+    kj_g2d_blend_off();
+    if (!f->windows) {
+        C3D_StencilTest(true, GPU_ALWAYS, stencil_flags, 0, 0x03);
+        C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
+        kj_gpu_draw_quads(first, 1);
+        return;
+    }
+    for (int region = 0; region < 4; ++region) {
+        if ((f->active & (1u << region)) == 0 || (f->region_enable[region] & 1u) == 0) {
+            continue;
+        }
+        C3D_StencilTest(true, GPU_EQUAL, (uint8_t)((region << 4) | stencil_flags), 0x30, 0x03);
+        C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
+        kj_gpu_draw_quads(first, 1);
+    }
 }

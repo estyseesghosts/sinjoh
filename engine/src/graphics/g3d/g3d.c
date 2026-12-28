@@ -11,10 +11,11 @@
  *
  * Material contracts handled: modulate/decal, polygon alpha, translucent
  * textures (A3I5/A5I3), depth-write for translucent polygons (attr bit 11),
- * DEPTH_EQUAL (attr bit 14), culling, alpha test (DISP3DCNT bit 2), clear
- * colour/alpha, fog (DISP3DCNT bit 7, polygon attr bit 15). Not yet:
- * alpha-only fog, a fogged rear plane, toon/highlight, edge marking, shadow
- * volumes, wireframe -- each counted in unsupported, never silently dropped.
+ * DEPTH_EQUAL (attr bit 14), culling, alpha test (DISP3DCNT bit 2), fog
+ * (DISP3DCNT bit 7, polygon attr bit 15). The rear plane (CLEAR_COLOR) is
+ * drawn by g2d_effects.c at BG0's priority. Not yet: alpha-only fog, a fogged
+ * rear plane, toon/highlight, edge marking, shadow volumes, wireframe -- each
+ * counted in unsupported, never silently dropped.
  */
 
 #include "graphics/g3d/g3d.h"
@@ -23,6 +24,7 @@
 #include "diagnostics/log.h"
 #include "diagnostics/perf.h"
 #include "graphics/g3d/fog.h"
+#include "graphics/g3d/g3d_union_internal.h"
 #include "graphics/g3d/textures.h"
 #include "graphics/pica/gpu.h"
 #include "runtime/kj_lighting.h"
@@ -384,19 +386,26 @@ static bool join_key_equal(const kj_g3_batch *a, const kj_g3_batch *b, bool tran
     return true;
 }
 
-/* Slot of `m` in the union (adding it when there is room), or -1 if full. */
-static int union_find_or_add(kj_g3_matrix *u, unsigned *count, unsigned cap,
-                             const kj_g3_matrix *m) {
-    for (unsigned i = 0; i < *count; ++i) {
-        if (memcmp(&u[i], m, sizeof(*m)) == 0) {
-            return (int)i;
-        }
+/* Slot of `m` in the union (adding it when there is room), or -1 if full.
+ * Two entries with the same gid are copies of the same frame-pool slot, and
+ * pool entries are append-only within a picture, so gid equality implies value
+ * equality. Gids still differ for refiled duplicates and gid-less imports, so
+ * the memcmp fallback keeps the union result identical to a value-only union. */
+static int union_find_or_add(kj_g3_matrix *u, uint16_t *u_gid, unsigned *count, unsigned cap,
+                             const kj_g3_matrix *m, uint16_t gid) {
+#ifndef HGSS_PROFILE_OFF
+    ++s_stats.union_calls;
+    const unsigned before = *count;
+    const int slot = kj_g3_union_find_or_add(u, u_gid, count, cap, m, gid, &s_stats.union_memcmps);
+    if (slot < 0) {
+        ++s_stats.union_full;
+    } else if (*count != before) {
+        ++s_stats.union_appends;
     }
-    if (*count >= cap) {
-        return -1;
-    }
-    u[(*count)++] = *m;
-    return (int)(*count - 1);
+    return slot;
+#else
+    return kj_g3_union_find_or_add(u, u_gid, count, cap, m, gid, NULL);
+#endif
 }
 
 /* Set every GPU state input of `b` except the matrix palette: program and
@@ -540,6 +549,7 @@ static unsigned draw_joined(const kj_g3_frame *f, const kj_g3_batch **members, u
     const kj_g3_batch *b0 = members[0];
     const unsigned cap = (b0->flags & KJ_G3_BATCH_LIT) ? KJ_G3_LIT_PALETTE : KJ_G3_PALETTE;
     kj_g3_matrix u[KJ_G3_PALETTE];
+    uint16_t u_gid[KJ_G3_PALETTE];
     unsigned ucount = 0;
 
     if (s_join_verts == NULL || s_join_indices == NULL) {
@@ -561,13 +571,15 @@ static unsigned draw_joined(const kj_g3_frame *f, const kj_g3_batch **members, u
     unsigned joined = 0;
     for (; joined < n; ++joined) {
         const kj_g3_batch *b = members[joined];
+        const uint16_t *gids = f->matrix_gids + b->first_matrix;
         /* What to roll back to if this batch does not fit. */
         const unsigned ucount_before = ucount;
         const uint32_t vused_before = vused, iused_before = iused;
         bool fits = true;
         uint8_t pal[KJ_G3_PALETTE];
         for (unsigned k = 0; fits && k < b->matrix_count; ++k) {
-            int s = union_find_or_add(u, &ucount, cap, &f->matrices[b->first_matrix + k]);
+            int s = union_find_or_add(u, u_gid, &ucount, cap, &f->matrices[b->first_matrix + k],
+                                      gids[k]);
             fits = s >= 0;
             pal[k] = (uint8_t)s;
         }

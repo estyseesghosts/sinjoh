@@ -26,6 +26,7 @@
 
 #include "kj_g3.h"
 #include "kj_g3_internal.h"
+#include "kj_g3_pool_internal.h"
 #include "kj_g3_stacks_internal.h"
 #include "kj_g3_shading_internal.h"
 #include "kj_g3_vertex_internal.h"
@@ -39,6 +40,55 @@
 #include "kj_g3_replay_internal.h"
 #include "kj_g3_state_list_internal.h"
 #include "kj_g3_plan_internal.h"
+
+/* A field move hides the lit billboard and draws a flat OBJ instead.
+ * Remember its actual vertex modulation before the substitution. Sample
+ * only emitted geometry, never a previous NPC or an uncaptured frame. */
+static const void *s_player_billboard;
+static uint32_t s_player_rgb = 0xffffffu;
+
+void NitroPort_PlayerBillboardDeleted(const void *object) {
+    if (object == s_player_billboard) {
+        s_player_billboard = NULL;
+    }
+}
+
+void NitroPort_PlayerBillboard(const void *object) {
+    s_player_billboard = object;
+}
+
+unsigned int NitroPort_PlayerDrawBegin(const void *object) {
+    return object && object == s_player_billboard && s_capture_scene
+               ? s_buf[s_build].frame.vert_count
+               : UINT32_MAX;
+}
+
+void NitroPort_PlayerDrawEnd(unsigned int first) {
+    const frame_buf *fb = &s_buf[s_build];
+    if (!s_capture_scene || first >= fb->frame.vert_count) {
+        return;
+    }
+    const kj_g3_vertex *v = &fb->verts[first];
+    if (v->pad & 0x80u) {
+        const unsigned light = fb->vert_light[first];
+        if (light >= fb->frame.lighting_count) {
+            return;
+        }
+        int32_t normal[3];
+        uint32_t rgba;
+        memcpy(&rgba, &v->r, sizeof(rgba));
+        kj_lighting_unpack_normal(rgba, v->mtx, v->pad, normal);
+        const uint16_t rgb = kj_lighting_color(normal, &fb->lighting[light]);
+        s_player_rgb = EXPAND5[rgb & 31u] | (EXPAND5[(rgb >> 5) & 31u] << 8) |
+                       (EXPAND5[(rgb >> 10) & 31u] << 16);
+    } else {
+        s_player_rgb = v->r | (v->g << 8) | (v->b << 16);
+    }
+}
+
+uint32_t kj_g3_player_rgb(void) {
+    return s_player_rgb;
+}
 
 static void fifo_words_impl(const uint32_t *words, size_t count) {
 #ifndef HGSS_PROFILE_OFF
@@ -500,9 +550,10 @@ static void fifo_words_impl(const uint32_t *words, size_t count) {
     e->texgen = texgen;
     dl_capture_exit(&e->exit, s_rec.v0);
     if (e->exit.in_begin) {
-        /* An open primitive whose vertices cannot be rebased is unrecordable;
-         * replay's own last_block_rel handles the valid case. */
-        if (!e->exit.prim_valid) {
+        /* An open primitive whose vertices cannot be rebased from the last
+         * block is unrecordable; replay's own last_block_rel handles the
+         * valid case. */
+        if (!e->exit.prim_valid || !rec_open_prim_rebasable(&e->exit)) {
 #ifndef HGSS_PROFILE_OFF
             ++s_dl_why[5];
             e->reject_mask = 1u << 5;
