@@ -14,6 +14,9 @@ fmt = ["src/compat/platinum/include"]
 "src/game/kj_field.h" = "needs the game's field/field_system.h"
 "src/compat/platinum/include/badges.h" = "needs a header the game's build generates"
 
+[tests.hot-order]
+command = ["python", "tests/native/test_hot_order_check.py"]
+
 [tests.build-guard]
 command = ["python", "tests/native/test_build_guard.py"]
 

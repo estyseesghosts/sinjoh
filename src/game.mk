@@ -185,7 +185,12 @@ GAME_GENERATED := $(CONSTANTS_STAMP) $(RESOURCE_HEADER) $(TEXT_BANK_STAMP) $(MOV
                   $(SPECIES_TEXT_STAMP) $(SOUND_HEADER) $(ARCHIVE_STAMP) $(ORDERGEN_STAMP) \
                   $(DATAPROC_STAMP) $(NETWORK_STAMP) $(OVERLAY_IDS_H)
 
-GAME_CFLAGS := $(PORT_CFLAGS) $(SDK_INCLUDES) $(NNS_INCLUDES) \
+# -fno-ipa-icf keeps functions with identical bodies distinct: -O2 folds them
+# together and breaks function-pointer identity for IRQ, HBlank and SysTask
+# callbacks. Apply it to every 3DS-compiled game and engine flag set.
+NO_IPA_ICF := $(if $(filter 3ds,$(TARGET)),-fno-ipa-icf)
+
+GAME_CFLAGS := $(PORT_CFLAGS) $(NO_IPA_ICF) $(SDK_INCLUDES) $(NNS_INCLUDES) \
                -I$(GAME)/include -I$(GAME)/asm -I$(GAME) -I$(CONSTANTS_DIR) \
                -I$(ROOT)/src/compat/platinum/include \
                -I$(RESOURCE_DIR) -I$(GAME)/lib/spl/include \
@@ -342,7 +347,7 @@ ARM_AS  := $(DEVKITARM)/bin/arm-none-eabi-as
 ARM_FLAGS := -march=armv6k -mtune=mpcore -mfpu=vfp -mfloat-abi=hard -mtp=soft \
              -mword-relocations -D__3DS__
 
-ENGINE_DS_CFLAGS := $(PORT_CFLAGS) $(SDK_INCLUDES) -I$(ROOT)/engine/src -I$(ROOT)/src \
+ENGINE_DS_CFLAGS := $(PORT_CFLAGS) $(NO_IPA_ICF) $(SDK_INCLUDES) -I$(ROOT)/engine/src -I$(ROOT)/src \
                     -I$(ROOT)/engine/src/runtime -I$(ROOT)/engine/src/compat/nitro/include \
                     -I$(ROOT)/engine/src/compat/pak/include
 BUILD_ID_H := $(OUT)/gen/build_id.h
@@ -359,7 +364,7 @@ $(BUILD_ID_H): FORCE
 .PHONY: FORCE
 FORCE:
 
-ENGINE_CTR_CFLAGS := -std=gnu11 -O2 -g -Wall -Wno-unused-function \
+ENGINE_CTR_CFLAGS := -std=gnu11 -O2 -g -Wall -Wno-unused-function $(NO_IPA_ICF) \
                      -ffunction-sections -fdata-sections $(ARM_FLAGS) \
                      $(if $(filter 0,$(PROFILE)),-DHGSS_PROFILE_OFF) \
                      $(if $(filter 1,$(WIDEART_DEBUG)),-DKJ_WIDEART_DEBUG) \
@@ -425,6 +430,8 @@ $(PROGRAM_ELF): $(HOT_ORDER) $(ENGINE_DS_OBJS) $(ENGINE_CTR_OBJS) $(SHADER_OBJS)
 	    @$(OUT)/link.rsp.win $(OUT)/gen/overlay_table.o \
 	    -Wl,--start-group $(LIBNNS) $(LIBNITRO) -Wl,--end-group \
 	    $(OVERLAY_IDS) -lcitro3d -lctru -lm -o $@
+	@python3 $(ROOT)/tools/check_hot_order.py --order $(HOT_ORDER) \
+	    --map $(OUT)/$(PROGRAM_NAME).map
 
 $(OUT)/gen/overlay_table.o: $(OVERLAY_TABLE_C) | libs
 	@MSYS2_ARG_CONV_EXCL="$(MSYS2_ARG_CONV_EXCL);-MQ" $(CC) $(PORT_CFLAGS) $(SDK_INCLUDES) -MMD -MP -MQ"$@" -c $< -o $@
