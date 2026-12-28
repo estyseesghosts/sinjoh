@@ -88,6 +88,11 @@ static void save(FieldSystem *field) {
 int NitroPort_GameFieldRequests(void *field_system) {
     FieldSystem *field = field_system;
     const enum PlayerMoveState moving = PlayerAvatar_GetPlayerMoveState(field->playerAvatar);
+    /* A deferred item press belongs to this field request only. Take it now
+     * so an early return (the player walking) drops it instead of letting it
+     * fire on a later frame or somewhere else. */
+    const int deferred_item = s_next_item;
+    s_next_item = 0;
 
     if (moving != PLAYER_MOVE_STATE_NONE && moving != PLAYER_MOVE_STATE_END) {
         return 0;
@@ -97,9 +102,8 @@ int NitroPort_GameFieldRequests(void *field_system) {
     }
     int item = NitroPort_TakeItemRequest();
     if (item == 0) {
-        item = s_next_item;
+        item = deferred_item;
     }
-    s_next_item = 0;
     if (item == 0 ||
         Bag_GetItemQuantity(SaveData_GetBag(field->saveData), (u16)item, HEAP_ID_FIELD2) == 0) {
         return 0;

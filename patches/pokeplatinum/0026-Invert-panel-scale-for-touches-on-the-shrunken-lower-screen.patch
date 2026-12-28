@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sinjoh <noreply@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:00:00 -0800
+Subject: [PATCH] Invert the panel scale for touches on the shrunken lower screen (SDK_PORT_3DS)
+
+The engine maps the whole 320x240 panel to DS coordinates by 4/5, while
+the lower menu draws the DS's lower screen inside a 224x168 panel rect.
+Ask the port whether a calibrated touch lies inside that rect and rescale
+it to the panel view before the game's Poketch handlers read it.
+---
+ 1 file changed, 14 insertions(+), 0 deletions(-)
+
+--- a/src/touch_pad.c
++++ b/src/touch_pad.c
+@@ -5,6 +5,15 @@
+ 
+ #include "inlines.h"
+ #include "system.h"
++
++#ifdef SDK_PORT_3DS
++#include <stdbool.h>
++
++// The remaster's lower menu (src/graphics/menu/lowermenu.c) draws the DS's
++// lower screen inside a shrunken panel; touches there need the panel view's
++// scale instead of the engine's global 4/5 input scale.
++extern bool kj_lowermenu_panel_touch(u16 *x, u16 *y);
++#endif
+ 
+ #define AUTO_SAMPLING_NUM_FRAMES_TO_STORE    2
+ #define AUTO_SAMPLING_BUFFER_MAX_SIZE        (SPI_TP_SAMPLING_FREQUENCY_MAX * AUTO_SAMPLING_NUM_FRAMES_TO_STORE) + 1 // + 1 for the active sample
+@@ -188,6 +197,11 @@
+ 
+     for (i = 0; i < touchPadDataBufferSize; i++) {
+         TP_GetCalibratedPoint(&convertedData, &(touchPadDataBuffer[i]));
++#ifdef SDK_PORT_3DS
++        if (convertedData.touch == TP_TOUCH_ON) {
++            kj_lowermenu_panel_touch(&convertedData.x, &convertedData.y);
++        }
++#endif
+         touchPadDataBuffer[i] = convertedData;
+     }
+ }
+-- 
+2.43.0

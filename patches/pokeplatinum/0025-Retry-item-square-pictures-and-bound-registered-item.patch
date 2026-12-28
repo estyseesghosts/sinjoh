@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: sinjoh <noreply@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:00:00 -0800
+Subject: [PATCH] Retry item-square pictures and bound the registered item (SDK_PORT_3DS)
+
+The lower menu's two squares cache the item ID even when reading its icon
+NARC failed on a transient HEAP_ID_FIELD2 allocation, so a square stays
+blank forever. Only cache a successful read. A raw .sav can also carry a
+registered item ID past NUM_ITEMS; clamp both squares' items before they
+reach Item_FileID's NARC member table.
+---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+--- a/src/start_menu.c
++++ b/src/start_menu.c
+@@ -2075,6 +2075,15 @@
+     u16 registered = (u16)Bag_GetRegisteredItem(SaveData_GetBag(fieldSystem->saveData));
+     u16 item = (u16)kj_lowermenu_item2();
+ 
++    // A raw .sav can carry an out-of-range registered item; Item_FileID
++    // indexes the item archive's member table with it.
++    if (registered >= NUM_ITEMS) {
++        registered = ITEM_NONE;
++    }
++    if (item >= NUM_ITEMS) {
++        item = ITEM_NONE;
++    }
++
+     if (square == 1) {
+         return registered;
+     }
+@@ -2096,10 +2105,15 @@
+     for (int square = 1; square <= 2; square++) {
+         u16 item = StartMenu_PortSquareItem(fieldSystem, square);
+ 
+-        if (sPortShownItem[square - 1] != item) {
++        // Only cache a successful picture read: a transient HEAP_ID_FIELD2
++        // allocation failure must be retried on the next frame, not leave
++        // the square blank for the rest of the session.
++        if (item == ITEM_NONE) {
++            sPortShownItem[square - 1] = ITEM_NONE;
++            sPortShownValid[square - 1] = FALSE;
++        } else if (sPortShownItem[square - 1] != item || !sPortShownValid[square - 1]) {
+             sPortShownItem[square - 1] = item;
+-            sPortShownValid[square - 1] = item != ITEM_NONE &&
+-                StartMenu_PortReadItemPicture(item, tiles, colors);
++            sPortShownValid[square - 1] = StartMenu_PortReadItemPicture(item, tiles, colors);
+         }
+ 
+         kj_lowermenu_set_item(square - 1, item,
+-- 
+2.43.0

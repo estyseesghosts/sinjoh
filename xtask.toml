@@ -24,6 +24,9 @@ command = ["python", "tests/native/test_build_guard.py"]
 command = ["python", "tests/native/test_build_dependencies.py"]
 requires = ["cc", "make"]
 
+[tests.menu-touch]
+command = ["python3", "tests/native/test_menu_touch.py"]
+
 # The engine's pack reader against this port's pack writer.
 [tests.pack]
 command = ["make", "-C", "engine/src/compat/pak", "test", "TARGET=host", "OUT=../../../../build/pack-test"]

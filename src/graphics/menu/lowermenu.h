@@ -67,4 +67,11 @@ bool kj_lowermenu_available(void);
  * screen while the menu is on. */
 void kj_lowermenu_draw(const kj_frame_input *in, int engine);
 
+/* Rescale a DS touch coordinate from the engine's global 4/5 panel mapping
+ * to the panel view's own scale, when the touch lies inside the panel rect.
+ * x and y are in/out; returns true when they were changed. The game's touch
+ * converter (touch_pad.c) calls this so the shrunken DS lower screen under
+ * the finger matches the coordinates the game receives. */
+bool kj_lowermenu_panel_touch(uint16_t *x, uint16_t *y);
+
 #endif

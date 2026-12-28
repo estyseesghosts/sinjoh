@@ -231,16 +231,32 @@ static item_picture s_items[SQUARE_COUNT];
 static int s_item2; /* the port's second-square item (items.txt) */
 static char s_root[128];
 
-static void load_item2(void) {
-    char path[160];
-    snprintf(path, sizeof(path), "%s/items.txt", s_root);
+static bool read_item2_file(const char *path, int *out_item) {
     FILE *f = fopen(path, "r");
-    if (f != NULL) {
-        int item = 0;
-        if (fscanf(f, "%d", &item) == 1 && item > 0) {
-            s_item2 = item;
-        }
-        fclose(f);
+    if (f == NULL) {
+        return false;
+    }
+    int item = 0;
+    const bool ok = fscanf(f, "%d", &item) == 1 && item > 0;
+    fclose(f);
+    if (ok) {
+        *out_item = item;
+    }
+    return ok;
+}
+
+static void load_item2(void) {
+    char path[160], tmp[168];
+    snprintf(path, sizeof(path), "%s/items.txt", s_root);
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    int item = 0;
+    if (!read_item2_file(path, &item)) {
+        /* A complete .new file is left behind when power goes between
+         * writing it and replacing the old path (engine/src/cheats/state.c). */
+        (void)read_item2_file(tmp, &item);
+    }
+    if (item > 0) {
+        s_item2 = item;
     }
 }
 
@@ -307,6 +323,15 @@ void kj_lowermenu_set_active(bool on) {
         kj_log("[menu] field lower screen %s", on ? "on" : "off");
     }
     s_field_on = on;
+    if (on) {
+        /* sample_touch() does not run while the menu is inactive, so the
+         * last observed touch state can be stale on activation. Resync it
+         * to the live input instead of treating a held touch as a new tap,
+         * and drop any press queued before this activation. */
+        const kj_input *in = kj_ctr_input();
+        s_touch_was = in != NULL && in->touch;
+        s_press = -1;
+    }
 }
 
 void kj_lowermenu_set_selection(int index) {
@@ -365,14 +390,28 @@ void kj_lowermenu_set_item2(int item) {
     }
     s_item2 = item;
 
-    char path[160];
+    char path[160], tmp[168];
     snprintf(path, sizeof(path), "%s/items.txt", s_root);
-    FILE *f = fopen(path, "w");
-    if (f != NULL) {
-        fprintf(f, "%d\n", item);
-        fclose(f);
-    } else {
-        kj_log("[menu] can't write %s", path);
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "w");
+    if (f == NULL) {
+        kj_log("[menu] can't write %s", tmp);
+        return;
+    }
+    const bool written = fprintf(f, "%d\n", item) >= 0;
+    if (fclose(f) != 0 || !written) {
+        kj_log("[menu] can't write %s", tmp);
+        remove(tmp);
+        return;
+    }
+    /* The SD card can't replace a file in one step, so write the complete
+     * .new file first, then take the old path away and rename it into place
+     * (engine/src/cheats/state.c and engine/src/app/cheats.c). fopen("w") on
+     * the old path truncated the only copy at open; a power loss during the
+     * write lost the registered item. */
+    remove(path);
+    if (rename(tmp, path) != 0) {
+        kj_log("[menu] can't replace %s", path);
     }
 }
 
@@ -386,6 +425,28 @@ int kj_lowermenu_press_pending(void) {
     return s_press;
 }
 
+bool kj_lowermenu_panel_touch(uint16_t *x, uint16_t *y) {
+    if (!kj_lowermenu_active() || x == NULL || y == NULL) {
+        return false;
+    }
+    /* The engine scales the whole 320x240 panel to DS coordinates by 4/5
+     * (engine/src/app/input.c). Inside the panel rect the DS's lower screen
+     * is drawn at PANEL_W/256 by PANEL_H/192 (7/8), so undo the global
+     * scale there and apply the panel view's scale instead. Touches outside
+     * the panel rect (the buttons and squares) keep the engine's mapping. */
+    const int phys_x = (int)*x * 5 / 4;
+    const int phys_y = (int)*y * 5 / 4;
+    if (phys_x < PANEL_X || phys_x >= PANEL_X + PANEL_W ||
+        phys_y < PANEL_Y || phys_y >= PANEL_Y + PANEL_H) {
+        return false;
+    }
+    const int panel_x = (phys_x - PANEL_X) * 256 / PANEL_W;
+    const int panel_y = (phys_y - PANEL_Y) * 192 / PANEL_H;
+    *x = (uint16_t)(panel_x > 255 ? 255 : panel_x);
+    *y = (uint16_t)(panel_y > 191 ? 191 : panel_y);
+    return true;
+}
+
 /* A tap on a button is the game's input, exactly like a press on the DS's
  * own menu: queue it on the touch's falling edge and let the game take it.
  * Touches on the panel are the DS screen's and stay there. */
@@ -393,6 +454,10 @@ static void sample_touch(void) {
     const kj_input *in = kj_ctr_input();
     const bool down = in != NULL && in->touch;
     if (down && !s_touch_was && in != NULL) {
+        /* Every falling edge owns its own press: clear the queued one first
+         * so a mis-targeted tap cannot leave an earlier button's press queued
+         * for the game to consume later. */
+        s_press = -1;
         /* DS touch coordinates (0..255 x 0..191) to the 320x240 layout. */
         const int x = (int)in->touch_x * 5 / 4;
         const int y = (int)in->touch_y * 5 / 4;
