@@ -53,9 +53,11 @@ full-screen passes. Text-BG and OBJ layers are retained when their inputs
 (registers, palette, map/OAM, ext palettes, the character bytes read) are
 byte-identical; an unchanged screen is not redrawn or transferred.
 
-For sinjoh this is also the 2D remaster path: the top screen's 2D is drawn on a
-320-pixel-wide logical canvas at 1.25x, not upscaled from 256x192. The class
-"crisp 2D" in the O3DS tier is this atlas, not a software surface.
+For sinjoh this is also the 2D remaster path: the top target is 400x240 and
+the DS's 256x192 text and OBJ layers draw at 1.25x in the middle 320 columns,
+with 40-pixel side bands from stretched edge tiles. WideArt picture rules are
+packed and uploaded but no side rule selects them yet. The class "crisp 2D"
+in the O3DS tier is this atlas, not a software surface.
 
 ## 3D
 
@@ -75,21 +77,23 @@ For sinjoh this is also the 2D remaster path: the top screen's 2D is drawn on a
   clip-volume side-plane cull are kohjoh's O3DS wins and are kept.
 - Per-batch state is filtered: culling, depth and blend are sent only when their
   value changes, and the 32-word shininess table only when the table itself
-  changes. In the field 82% of those setter calls were redundant (38,511 of
-  46,680 per 600 frames), and skipping them cost nothing anywhere else. The
-  caches are sentinelled and reset at the frame's program bind, so the first
-  batch of a frame is always unconditional.
-- The box test is widened for widescreen so side content is not culled. That
-  widening is also the remaster's "wider view" for Platinum.
-- A batch is a *material*, not a strip of one material: consecutive field
-  batches share no state, so joining them into fewer draws needs a union
-  palette and a remapped index buffer, not an adjacency test. That is an idea,
-  not a feature; the measurement that says so is in `docs/STATUS.md`.
+  changes. In the field most of those setter calls are redundant, and skipping
+  them cost nothing anywhere else. The caches are sentinelled and reset at the
+  frame's program bind, so the first batch of a frame is always unconditional.
+- The side-plane cull derives its coefficients from the active field view's
+  visible extents (legacy 21/16 by 17/16, `1x` wider, `2x` tighter), each
+  with a 1/16 guard margin. The top screen's DS picture stays at 1.25x in the
+  middle 320 columns; there is no widened field camera.
+- Opaque batches that share material state can be joined into one draw over a
+  union of their matrix palettes, remapping matrix indices into a scratch VBO
+  and concatenating their index buffers. Translucent batches keep their DS
+  draw order and are never joined. Overflow falls back to the direct path.
 
-Not implemented yet, and counted rather than silently dropped: fog, toon
-highlight, edge marking, shadow volumes, wireframe, display capture, bitmap
-BGs. The O3DS tier excludes sun shadows, edge marking, stereo, interpolation
-and xBRZ by design.
+Fog (the DS's 32-entry density table into a PICA fog LUT), display capture and
+bitmap BGs are implemented. Counted as unsupported rather than silently
+dropped: alpha-only fog, a fogged rear plane, toon/highlight, edge marking,
+shadow volumes and wireframe (`engine/src/graphics/g3d/g3d.c`). The O3DS tier
+excludes sun shadows, edge marking, stereo, interpolation and xBRZ by design.
 
 ## Audio, content, storage
 
@@ -99,25 +103,27 @@ and xBRZ by design.
   alone are decoded once.
 - The data pack is an indexed, versioned file keyed by original game file IDs.
   The renderer, game and pack never know whether the pack is on SD or in RomFS.
-- Saves are two-generation raw payloads with a checked header, on SD for the
-  `.3dsx` and in the title archive for a `.cia`.
+- Saves are a two-generation checksummed store with a raw `.sav` mirror in
+  `sdmc:/3ds/sinjoh/saves/` (`engine/src/compat/nitro/src/port_card.c`). Both
+  the `.3dsx` and `.cia` use that SD folder; no title save archive backend
+  exists (`engine/src/storage/paths.c`).
 
 ## Remaster feature map
 
 | Feature | Where it lives | O3DS cost |
 | --- | --- | --- |
-| Both screens filled | renderer viewports (2D 1.25x, 3D native 400x240) | flat |
-| Native-resolution 3D | g3d fixup + 400-wide targets | flat (GPU bound) |
-| Wider field view | g3d fixup x-scale + widened box test | few CPU tests |
-| Lower-screen menu | sinjoh game glue (`menu/`), not the renderer | 2D only |
+| Both screens filled | renderer viewports (2D 1.25x, 400x240 top / 320x240 bottom) | flat |
+| GPU 3D | g3d fixup + 400-wide targets | flat (GPU bound) |
+| Field scale modes | `config.txt` `field_scale` selects the world projection in `world_view.c` | `2x` needs a 256x128 VRAM texture |
+| Lower-screen menu | sinjoh game glue (`src/graphics/menu/`), not the renderer | 2D only |
 | Crisp 2D | g2d atlas | replaces software drawer |
-| WideArt | package-time bands loaded as textures | upload once |
+| WideArt | package-time pictures uploaded as one texture; no side rules select them yet | upload once |
 | Stable 30 Hz | pacing in `app/main.c`, present skip | measurement |
-| Pixel-perfect overworld | layout mode in the game glue | optional |
+| Pixel-perfect overworld | `field_scale = 2x` in `config.c`, `world_view.c` and `offscreen.c` | 256x128 VRAM texture |
 
 Excluded on O3DS: 60 FPS interpolation, stereo, smooth3d 2x2, sun shadows,
-edge marking, xBRZ, full WideArt packs. The layout uses the reduced wide
-canvas; WideArt bands are precomputed, not synthesized per frame.
+edge marking and xBRZ. Side bands currently come from stretched edge tiles;
+the packed WideArt pictures are not selected by any scene rule yet.
 
 ## What is deliberately different from pokeplatinum-3ds
 
@@ -134,11 +140,14 @@ canvas; WideArt bands are precomputed, not synthesized per frame.
 Two profiles, never mixed: `tools/build.ps1` builds the release binary with the
 instrumentation compiled out (`HGSS_PROFILE_OFF`) and `-Profile 1` the
 measurement binary with every counter on. Only the debug build prints
-`[perf]`, `[gpu]`, `[ds]`, `[mon]` and `[probe]`.
+`[perf]`, `[gpu]`, `[ds]`, `[pace]`, `[probe]` and the `[snd*]` lines.
 
-The steady state is the field: `tools/lotus/field_run.py` drives title, START,
-A (Continue), START, then records whole 600-picture windows. Windows are compared
-at fixed picture numbers (4201-4800), so two builds see the same content.
+The steady state is the field: `tools/lotus/field_run.py` runs 6600 title
+frames, taps START, A (Continue), then START until the field's `[menu] field
+lower screen on` marker arrives, and records whole 600-picture windows. It
+prints the `[perf]`, `[gamecpu]`, `[scene]`, `[gpu]`, `[ds]` and `[pace]`
+lines from the guest log. Two builds see the same content only if their
+windows start on the same picture.
 
 What counts as evidence, in order:
 

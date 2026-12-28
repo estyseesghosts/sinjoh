@@ -24,15 +24,19 @@ game itself is the pinned `pret/pokeplatinum` decompilation, compiled for the
 HeartGold.
 
 The target experience is the `pokeplatinum-3ds` remaster on hardware that
-project does not support:
+project does not support. What the current tree does:
 
-- both screens filled, native-resolution 3D at 400x240 on the top screen;
-- the widened field camera and layout (25% more world at the sides);
-- the lower screen as a menu in the field;
+- both screens filled: a 400x240 top target with the DS's 256x192 picture at
+  1.25x in the middle 320 columns and 40-pixel side bands, and a 320x240
+  lower screen that becomes the remaster menu while the Pokétch is up;
+- 3D drawn on the GPU from object-space retained geometry, with the DS's fog
+  table feeding the PICA's fog unit;
 - crisp GPU-rendered 2D from a tile atlas;
-- WideArt bands, **precomputed at package time** so O3DS only uploads them;
-- stable 30 Hz presentation, no interpolation, no stereo, no sun shadows,
-  no 2x2 supersampling, no xBRZ.
+- WideArt pictures packed at build time and uploaded once. No scene side
+  rules select them yet, so the side bands currently come from stretched
+  edge tiles;
+- 30 Hz presentation by contract, no interpolation, no stereo, no sun
+  shadows, no 2x2 supersampling, no xBRZ.
 
 Those exclusions are deliberate. The GPU is the same 268 MHz PICA200 on both
 models; the New 3DS's advantage is CPU and RAM. Sinjoh spends the O3DS budget
@@ -87,16 +91,24 @@ profiling.
 
 ## Overworld scale
 
-Create `sdmc:/3ds/sinjoh/config.txt` to choose how the overworld is drawn. The
-file is read once at startup, and only the overworld changes.
+Create `sdmc:/3ds/sinjoh/config.txt` to choose how the field's 3D world is
+projected. The file is read once at startup. The interface projection (text,
+menus, dialogue) stays at 1.25x in every mode, and the lower screen stays
+legacy.
 
 ```ini
 field_scale = 1x
 ```
 
-*   `legacy`, the default: the DS picture at 1.25x.
-*   `1x`: one DS pixel for each 3DS pixel, zoomed out.
-*   `2x`: each DS pixel is four 3DS pixels, zoomed in.
+`legacy`, the default, draws the DS's 256x192 world at 1.25x into the
+400x240 top target, centred with 40-pixel side bands. `1x` draws the full
+DS world at one pixel per output pixel, centred with letterbox margins.
+`2x` renders a cropped 200x120 central window of the DS world at 1:1 into
+a 256x128 offscreen texture and composites it with nearest-neighbour at
+2x2 output pixels per DS pixel, so the view zooms in and cuts off the
+sides. It falls back to `legacy` if that texture cannot be allocated.
+Only the top screen's field scenes use these modes; everything else stays
+on the legacy interface projection.
 
 ## Cheats
 

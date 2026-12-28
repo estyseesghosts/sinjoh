@@ -1,6 +1,6 @@
 # Real-hardware test run
 
-This is the procedure for the first Original 3DS / 2DS run. Azahar is an
+This is the procedure for an Original 3DS / 2DS run. Azahar is an
 integration debugger; none of its timing is evidence for the hardware target
 (`docs/STATUS.md`, `docs/planning/O3DS_TIER.md` section 7). The run is here to
 find the hardware-only failures: cache and clock cost, service-core
@@ -81,12 +81,15 @@ difference as a hardware bug until it reproduces here.
 
 ## Known limits to expect
 
-- 3D wide view and the start menu are verified in Azahar only, not in an
-  outdoor 3D scene and not through every app.
-- The lower menu's panel apps (Town Map, bag/party layouts, panel fades) are
-  not implemented; opening those apps leaves the menu, as the classic display
-  does.
-- Fog is not drawn (counted as unsupported in a `PROFILE=1` build). Weather
-  scenes will look clearer than the DS until it is.
+- The 3D wide view is implemented in `g3d.c` and matched the reference
+  captures, but has not been exercised in an outdoor 3D field scene. The
+  lower menu's buttons and registered-item squares were checked in Azahar
+  and LOTUS, not on a console.
+- The lower menu's panel apps (Town Map, bag/party layouts, panel fades
+  inside the small panel) are not implemented; those buttons open the
+  classic start-menu apps instead.
+- Fog is drawn through the PICA fog unit from the DS's 32-entry density
+  table. Alpha-only fog and a fogged rear plane are counted as unsupported.
+  The `debug: 128` A/B still needs a scene with visible fogged geometry.
 - The colour grade, sun shadows, edge marking, stereo and 60 fps are
   deliberately excluded for O3DS.
