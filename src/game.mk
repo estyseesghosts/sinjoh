@@ -22,8 +22,9 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 # A release build carries no profiling probes. The libraries' makefiles read
 # the same switch from the environment.
 PROFILE ?= 0
+export PORT_EXTRA_CFLAGS := -DKJ_SAVE_PLATINUM
 ifneq ($(PROFILE),1)
-export PORT_EXTRA_CFLAGS := -DHGSS_PROFILE_OFF
+export PORT_EXTRA_CFLAGS += -DHGSS_PROFILE_OFF
 endif
 include $(ROOT)/engine/src/compat/common.mk
 
@@ -173,7 +174,16 @@ GENERATED_HEADER_DIRS := $(addprefix -I$(RESOURCE_DIR)/,$(sort $(patsubst $(GAME
     $(shell grep -rlE "\.(naix|h)'" --include=meson.build $(GAME)/res)))))
 
 # Which hot functions share instruction cache sets (engine/tools/layout/hot_order.py).
-HOT_ORDER     := $(TOOLS)/hot_order.ld
+ifeq ($(PROFILE),1)
+# The instrumented build inlines these two release-only sections. Check
+# the exact order passed to ld against the profiled map after linking.
+HOT_ORDER := $(OUT)/hot_order_profile.ld
+$(HOT_ORDER): $(TOOLS)/hot_order.ld $(firstword $(MAKEFILE_LIST))
+	@mkdir -p $(dir $@)
+	@sed -e '/^  [*](\.text\.box_visibility)$$/d' -e '/^  [*](\.text\.sound_lock_as\.isra\.0)$$/d' $< > $@
+else
+HOT_ORDER := $(TOOLS)/hot_order.ld
+endif
 OVERLAY_IDS   := $(ROOT)/build/game-link/overlay_ids.ld
 OVERLAY_IDS_H := $(ROOT)/build/game-link/overlay_ids.h
 
