@@ -436,8 +436,8 @@ bool kj_lowermenu_panel_touch(uint16_t *x, uint16_t *y) {
      * the panel rect (the buttons and squares) keep the engine's mapping. */
     const int phys_x = (int)*x * 5 / 4;
     const int phys_y = (int)*y * 5 / 4;
-    if (phys_x < PANEL_X || phys_x >= PANEL_X + PANEL_W ||
-        phys_y < PANEL_Y || phys_y >= PANEL_Y + PANEL_H) {
+    if (phys_x < PANEL_X || phys_x >= PANEL_X + PANEL_W || phys_y < PANEL_Y ||
+        phys_y >= PANEL_Y + PANEL_H) {
         return false;
     }
     const int panel_x = (phys_x - PANEL_X) * 256 / PANEL_W;

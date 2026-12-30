@@ -408,11 +408,17 @@ def build(tmp: pathlib.Path, baseline: bool) -> pathlib.Path:
 
     port_c = tmp / "kj_port_platinum_baseline.c"
     if baseline:
-        res = command("jj", "file", "show", "--no-pager", "--color=never", "-r", "@-",
-                      "src/game/kj_port_platinum.c")
-        if res.returncode != 0:
-            raise SystemExit("FAIL baseline: cannot read src/game/kj_port_platinum.c from @-")
-        port_c.write_text(res.stdout, encoding="utf-8")
+        if shutil.which("jj"):
+            res = command("jj", "file", "show", "--no-pager", "--color=never", "-r", "@-",
+                          "src/game/kj_port_platinum.c")
+            if res.returncode != 0:
+                raise SystemExit("FAIL baseline: cannot read src/game/kj_port_platinum.c from @-")
+            port_c.write_text(res.stdout, encoding="utf-8")
+        else:
+            res = command("git", "show", "HEAD:src/game/kj_port_platinum.c")
+            if res.returncode != 0:
+                raise SystemExit("FAIL baseline: cannot read src/game/kj_port_platinum.c from HEAD")
+            port_c.write_text(res.stdout, encoding="utf-8")
     else:
         port_c = ROOT / "src/game/kj_port_platinum.c"
 

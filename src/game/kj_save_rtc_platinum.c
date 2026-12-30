@@ -62,8 +62,7 @@ static uint16_t read_le16(const uint8_t *p) {
 }
 
 static uint32_t read_le32(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-           (uint32_t)p[3] << 24;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
 static int64_t read_le64(const uint8_t *p) {
@@ -114,17 +113,14 @@ static bool footer_at_valid(const uint8_t *group, uint32_t pos) {
     if (pos < sizeof(int64_t)) {
         return false;
     }
-    return footer_crc16(group, pos) ==
-           read_le16(footer + offsetof(save_block_footer, checksum));
+    return footer_crc16(group, pos) == read_le16(footer + offsetof(save_block_footer, checksum));
 }
 
-static bool read_group(FILE *file, long base, uint8_t *group,
-                       save_rtc_candidate *out) {
+static bool read_group(FILE *file, long base, uint8_t *group, save_rtc_candidate *out) {
     uint32_t pos;
 
     memset(out, 0, sizeof(*out));
-    if (fseek(file, base, SEEK_SET) != 0 ||
-        fread(group, 1, GROUP_BYTES, file) != GROUP_BYTES) {
+    if (fseek(file, base, SEEK_SET) != 0 || fread(group, 1, GROUP_BYTES, file) != GROUP_BYTES) {
         return false;
     }
 
@@ -189,8 +185,7 @@ bool kj_save_rtc_platinum(int64_t *out_seconds) {
 
     chosen = &primary;
     if (backup.valid) {
-        if (!primary.valid ||
-            counter_greater(backup.save_counter, primary.save_counter) ||
+        if (!primary.valid || counter_greater(backup.save_counter, primary.save_counter) ||
             (backup.save_counter == primary.save_counter &&
              counter_greater(backup.block_counter, primary.block_counter))) {
             chosen = &backup;

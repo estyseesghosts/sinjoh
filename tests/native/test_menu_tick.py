@@ -318,6 +318,7 @@ class MenuTick(unittest.TestCase):
     def test_main_task_queue_holds_while_menu_is_open(self):
         self.assertTrue(MAIN_C.is_file(), "run python3 tools/game/bootstrap.py first")
         cc = shutil.which("gcc") or "cc"
+        (pathlib.Path.home() / "scratch").mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="sinjoh-d4-", dir=pathlib.Path.home() / "scratch") as tmp:
             base = pathlib.Path(tmp)
             (base / "nitro.h").write_text(NITRO_H, encoding="utf-8")

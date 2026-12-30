@@ -21,6 +21,8 @@ jobs:
           echo "CLANG_FORMAT=/opt/clang-format/bin/clang-format" >> "$GITHUB_ENV"
       - name: Trust the checkout inside the container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Bootstrap the game source
+        run: python3 tools/game/bootstrap.py
       - name: Lint and test
         run: python3 engine/tools/xtask check
 

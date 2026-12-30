@@ -274,6 +274,7 @@ def compile_cmd(cc: str, out: pathlib.Path, sources: list[pathlib.Path], inc: pa
 class MenuTouch(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        (pathlib.Path.home() / "scratch").mkdir(parents=True, exist_ok=True)
         cls.tmp = tempfile.TemporaryDirectory(prefix="sinjoh-menu-touch-", dir=pathlib.Path.home() / "scratch")
         cls.base = pathlib.Path(cls.tmp.name)
         inc = cls.base / "inc"

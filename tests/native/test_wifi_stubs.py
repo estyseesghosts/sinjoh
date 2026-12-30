@@ -118,6 +118,7 @@ class WifiStubExit(unittest.TestCase):
         self.assertIn("ErrorMessageReset_PrintErrorAndReset();", init)
 
         cc = shutil.which("gcc") or "cc"
+        (pathlib.Path.home() / "scratch").mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="sinjoh-s3-", dir=pathlib.Path.home() / "scratch") as tmp:
             base = pathlib.Path(tmp)
             (base / "stub.c").write_text(stub, encoding="utf-8")
