@@ -406,33 +406,27 @@ def build(tmp: pathlib.Path, baseline: bool) -> pathlib.Path:
     write(tmp / "owner.c", "#include <nitro.h>\n#include <nitro/os/common/ownerInfo.h>\n"
           "#include <nitro/os/common/systemWork.h>\n" + owner_extracted + "\n")
 
-    port_c = tmp / "kj_port_platinum_baseline.c"
+    port_c = ROOT / "src/game/kj_port_platinum.c"
     if baseline:
-        if shutil.which("jj"):
-            res = command("jj", "file", "show", "--no-pager", "--color=never", "-r", "@-",
-                          "src/game/kj_port_platinum.c")
-            if res.returncode != 0:
-                raise SystemExit("FAIL baseline: cannot read src/game/kj_port_platinum.c from @-")
-            port_c.write_text(res.stdout, encoding="utf-8")
-        else:
-            res = command("git", "show", "HEAD:src/game/kj_port_platinum.c")
-            if res.returncode != 0:
-                raise SystemExit("FAIL baseline: cannot read src/game/kj_port_platinum.c from HEAD")
-            port_c.write_text(res.stdout, encoding="utf-8")
-    else:
-        port_c = ROOT / "src/game/kj_port_platinum.c"
+        source = port_c.read_text(encoding="utf-8")
+        hook = "    .save_rtc_offset = kj_save_rtc_platinum,"
+        if source.count(hook) != 1:
+            raise SystemExit("FAIL baseline: expected one Platinum RTC hook")
+        port_c = tmp / "kj_port_platinum_baseline.c"
+        port_c.write_text(source.replace(hook, ""), encoding="utf-8")
 
     exe = tmp / ("rtc_" + ("base" if baseline else "fix"))
     cc = shutil.which("gcc") or "cc"
     args = [
         cc, "-std=gnu99", "-fgnu89-inline", "-fno-strict-aliasing", "-fno-short-enums",
-        "-fno-pie", "-O2", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
+        "-fno-pie", "-no-pie", "-O2", "-Wall", "-Wno-unused-function", "-Wno-unused-variable",
         "-Wno-pointer-to-int-cast", "-Wno-int-to-pointer-cast", "-Wno-unknown-pragmas", "-Wno-parentheses",
         "-Wl,--wrap=time,--wrap=localtime",
         "-Wl,--section-start=.sinjoh_lowmem=0x20000",
         "-DELAPSED0=" + str(ELAPSED0), "-DELAPSED1=" + str(ELAPSED1),
         "-DWALL_SHIFT=" + str(WALL_SHIFT),
         "-I" + str(tmp),
+        "-I" + str(ROOT / "src/game"),
         *sdk_flags(),
         str(tmp / "main.c"),
         str(tmp / "owner.c"),
@@ -505,7 +499,7 @@ def check(label: str, exe: pathlib.Path, tmp: pathlib.Path, mode: str,
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", action="store_true",
-                        help="run the same harness against @- to reproduce the jump")
+                        help="run the same harness without the RTC hook to reproduce the jump")
     args = parser.parse_args()
     SCRATCH.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="sinjoh-rtc-", dir=str(SCRATCH)) as t:
